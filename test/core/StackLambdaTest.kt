@@ -7,9 +7,9 @@ import kotlin.test.assertTrue
 
 /**
  * lambda 栈化（F1c，StackifyLambda 判定 + lowerStackBind 的 CoreLambdaExpr
- * 分支执行）：构造即被同帧调用的 lambda 走栈闭包（`[i128 伪头, fn, env,
- * drop]`，与堆闭包 Obj+payload 同布局——间接调用零改动，创建侧是唯一
- * 分派点）。零 rt_new_closure/calloc，零 rc 账目。同帧调用的两种形态：
+ * 分支执行）：构造即被同帧调用的 lambda 走无头栈闭包（`[fn, env, drop]`，
+ * 无对象头/伪头——间接调用走 rt_closure_*_raw，传给函数走 f$raw 无头版本）。
+ * 零 rt_new_closure/calloc，零 rc 账目。同帧调用的两种形态：
  * - 本帧 callee 位直接调用（生存期安全的核心依据）；
  * - 实参传给 CALL 位被调（CallFacts 画像 ⊆ {CALL, DROPPED}——被调在
  *   当前帧存活期内同步调用，不存储/不转发）。
@@ -218,21 +218,23 @@ class StackLambdaTest : LumosTest() {
 
     // ----- 白名单边界:rc 账目对栈闭包恒零 -----
     //
-    // 栈闭包的伪头不初始化、绑定"槽"即对象本体——按"堆对象/指针槽"写的
+    // 栈闭包没有对象头、绑定"槽"即对象本体——按"堆对象/指针槽"写的
     // 路径(retain/release、捕获的槽 load、inout 的调用方槽地址、重绑的槽
     // store)都接不住它。以下形态此前被误判同帧回调而栈化:val 转名
     // SIGILL、var 转名覆写 SIGILL(LlvmSanitizerTest.closureOwnership…)、
     // var 重绑静默算错(应得 6 实得 4)、同级 lambda 捕获 null closure、
     // 块尾值 SIGILL。纪律与 struct 栈化(LocalUseRules)一致。
 
-    /** 栈闭包块([i128 伪头, fn, env, drop])的 alloca 标记。 */
-    private val stackClosureAlloca = "alloca { i128, ptr, ptr, ptr }"
+    /** 无头栈闭包块([fn, env, drop])的 alloca 标记。 */
+    private val stackClosureAlloca = "alloca { ptr, ptr, ptr }"
 
     /** 函数体 IR(define 行之后到函数收尾;函数名加引号与否均可)。 */
     private fun bodyOf(text: String, fn: String): String {
-        val head = text.indexOf("@fn_$fn(").let { if (it >= 0) it else text.indexOf("@\"fn_$fn\"(") }
-        assertTrue(head >= 0, "IR 缺少函数 fn_$fn:\n$text")
-        return text.substring(head).substringBefore("\n}")
+        val escaped = Regex.escape(fn)
+        val m = Regex("define [^\\n]*@\"fn_$escaped\"\\(").find(text)
+            ?: Regex("define [^\\n]*@fn_$escaped\\(").find(text)
+        assertTrue(m != null, "IR 缺少函数 fn_$fn:\n$text")
+        return text.substring(m!!.range.first).substringBefore("\n}")
     }
 
     private fun fnBody(src: String, fn: String): String = bodyOf(ir(src), fn)
@@ -259,7 +261,7 @@ class StackLambdaTest : LumosTest() {
     fun valAliasOfStackClosureStaysStackWithZeroRc() {
         // Val 转名(槽直通):别名与源共享栈闭包,转名成员一并入集——接管与
         // 离开作用域零 rc 账目。此前别名走堆语义:接管 retain、作用域末
-        // release 读改写未初始化的伪头,rc 恰为 0 时把栈地址送进 lm_free。
+        // release 读改写未初始化的对象头,rc 恰为 0 时把栈地址送进 lm_free。
         val src = """
             fun twice(x: i32, f: fun(i32) -> i32) -> i32 { return f(f(x)) }
             act main -> i32 {
@@ -313,7 +315,7 @@ class StackLambdaTest : LumosTest() {
     @Test
     fun rebindableLambdaBindStaysHeap() {
         // var 直接绑定 lambda 后重绑:重绑是指针槽的 store + 旧值 release,
-        // 栈闭包既无指针槽也无 rc 头——写入落在伪头,旧闭包照常被调用
+        // 栈闭包既无指针槽也无 rc 头——写入落在无头闭包块,旧闭包照常被调用
         // (此前静默算错:f(3) 应得 6 实得 4)。
         val src = """
             act main -> i32 {
@@ -332,7 +334,7 @@ class StackLambdaTest : LumosTest() {
     fun lambdaCapturedBySiblingLambdaStaysHeap() {
         // 同级 lambda 捕获它:捕获经 env 转移(对象捕获 retain + drop 释放,
         // env 槽从绑定槽 load)——lambda 体内的使用(哪怕是最白的 callee 位)
-        // 一律不算同帧豁免。此前栈闭包被捕获:env 槽 load 到伪头,
+        // 一律不算同帧豁免。此前栈闭包被捕获:env 槽 load 到错位内存,
         // 调用时 rt: null closure。
         val src = """
             fun main2() -> i32 {
@@ -434,7 +436,7 @@ class StackLambdaTest : LumosTest() {
     // lambda 体内的 Val 转名/纯丢弃是一次捕获(名字进捕获表,值经 env 转移,延迟执行):
     // 闭包若在内层 lambda 里被转名,不能栈化。此前这两个白名单分支在 lambda 体内只是
     // "不登记豁免"而不判违规(也不递归),名字被静默放过——闭包进了栈槽又被内层 lambda
-    // 捕获,捕获源按"槽存指针"取值,取到的是栈闭包的伪头。
+    // 捕获,捕获源按"槽存指针"取值,取到的是栈闭包的无头布局。
     @Test
     fun lambdaAliasedInsideNestedLambdaStaysHeap() {
         val src = """
@@ -453,5 +455,27 @@ class StackLambdaTest : LumosTest() {
         assertLambdaStaysHeap(fnBody(src, "main"))
         this run src expect "4\n2\n"
         assertStackifyOnOffSame(src)
+    }
+
+    @Test
+    fun stackClosureForwardedThroughHeaderlessChain() {
+        val src = """
+            fun apply(f: fun(i32) -> i32, x: i32) -> i32 { return f(x) }
+            fun run(f: fun(i32) -> i32, x: i32) -> i32 { return apply(f, x) }
+            act main() -> i32 {
+                val g = lambda { *x: i32 -> x + 1 }
+                print(run(g, 5))
+                return 0
+            }
+        """.trimIndent()
+        val ir = ir(src)
+        val main = bodyOf(ir, "main")
+        assertTrue("rt_new_closure" !in main && "i128" !in main, main)
+        assertTrue("fn_run\$raw" in main, main)
+        val run = bodyOf(ir, "run\$raw")
+        assertTrue("fn_apply\$raw" in run, run)
+        val apply = bodyOf(ir, "apply\$raw")
+        assertTrue("rt_closure_fn_raw" in apply && "rt_closure_env_raw" in apply, apply)
+        this run src expect "6\n"
     }
 }

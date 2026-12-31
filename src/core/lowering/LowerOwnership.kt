@@ -291,20 +291,15 @@ internal fun CoreToLow.FunctionLowering.commitInout(success: Boolean) {
 internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: CoreAssignStmt): LowValue {
     if (recv is CoreFieldLValue) {
         val outer = mutationBase(recv.receiver, assign)
-        // rt_cow_slot 按 8 字节槽序定址（被嵌套变异的字段必为对象槽）。
+        // 槽读写按 8 字节槽序定址（被嵌套变异的字段必为对象槽）；无头对象走 raw 版本。
         val structName = structNameOf(recv.receiver) ?: error("CoreToLow: 变异接收者不是 struct")
         val unit = ctx.fieldUnitOf(structName, recv.field)
-        val t = builder.temp(objPtr)
         if (ctx.isIdentitySema(fieldSemaOf(recv.receiver, recv.field))) {
             // 身份字段投影:恒共享,直取槽对象(不 COW)。
-            callRt(t, "rt_slot_obj", listOf(outer, LowConstInt(unit.toLong(), LowI32)))
+            return slotObjRead(outer, unit)
         } else {
-            callRt(
-                t, "rt_cow_slot",
-                listOf(outer, LowConstInt(unit.toLong(), LowI32)),
-            )
+            return slotCow(outer, unit)
         }
-        return t
     }
     if (recv is CoreDerefLValue) {
         // 经 mut[T] 盒的深层写(b[].v / n[][0]):盒本身不被替换。
@@ -312,21 +307,19 @@ internal fun CoreToLow.FunctionLowering.mutationBase(recv: CoreLValue, assign: C
         val mutTy = recv.expr.type as? SemaType.Mut
             ?: error("CoreToLow: 变异接收者的解引用不是 mut[T]")
         val box = lowerExpr(recv.expr).value
-        val t = builder.temp(objPtr)
-        if (ctx.isIdentitySema(mutTy.elem)) {
-            callRt(t, "rt_slot_obj", listOf(box, ctx.zeroI32))
-        } else {
-            callRt(t, "rt_cow_slot", listOf(box, ctx.zeroI32))
-        }
-        return t
+        return if (ctx.isIdentitySema(mutTy.elem)) slotObjRead(box, 0) else slotCow(box, 0)
     }
     val nameLv = recv as? CoreNameLValue ?: error("CoreToLow: 变异接收者必须是绑定")
     val sema = nameLv.symbol?.type ?: error("CoreToLow: 变异接收者缺少符号")
     if (!isObj(sema)) error("CoreToLow: 只对托管对象做 COW 变异")
     val ty = ctx.lowTypeOf(sema)
     val slot = slots.getValue(nameLv.bindingSlot())
+    // 栈化绑定(slotId 已登记):槽本身就是对象本体(无头栈记录指针),不能再从槽
+    // load 出指针——那会读到无头载荷。identity struct 的本地写/嵌套写走这里。
+    if (nameLv.bindingSlot() in stackSlots) return slot
     val cur = builder.temp(ty)
     builder.emit(LowLoad(cur, slot, ty))
+    if (nameLv.bindingSlot() in headerlessBindings) markHeaderless(cur)
     // mut 是别名语义：变异直接改共享对象；var 按需 COW。
     // 身份 struct 恒共享:直改共享对象,永不 COW;值域 var 按需 COW。
     val rootIdentity = (nameLv.symbol?.type as? SemaType.Struct)?.name?.let { it in ctx.structIdentity } == true

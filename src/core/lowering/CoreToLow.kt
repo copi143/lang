@@ -66,6 +66,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
     /** rt_new_record / rt_new_mixed 的 payload_size（字节）。 */
     internal var structPayloadSizes: Map<String, Int> = emptyMap()
+
+    /** struct 是否含对象字段（MIXED 布局，payload 带 8 字节掩码头）。 */
+    internal var structMixed: Map<String, Boolean> = emptyMap()
     internal var flatVariants: Set<String> = emptySet()
 
     /** 不逃逸小对象构造点 span(EscapeAnalysis 填充):Stackify 的 MIXED 栈化候选据此判定,
@@ -86,6 +89,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         is SemaType.Struct -> t.name in structIdentity
         else -> false
     }
+
+    /** 可作为无头实参传递的类型（identity struct / fun 闭包）。 */
+    internal fun isHeaderlessSema(t: SemaType?): Boolean =
+        isIdentitySema(t) || t is SemaType.Fun
 
     internal var variantDecls: Map<String, VariantTypeDecl> = emptyMap()
 
@@ -144,6 +151,9 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         ptr rt_slot_obj(ptr, i32)
         ptr rt_cow_slot(ptr, i32)
         ptr rt_field_slot(ptr, i32)
+        void rt_set_slot_obj_raw(ptr, i32, ptr)
+        ptr rt_slot_obj_raw(ptr, i32)
+        ptr rt_cow_slot_raw(ptr, i32)
         i32 rt_str_at(ptr, i32)
         ptr rt_str_cat(ptr, ptr)
         ptr rt_str_from_cstr(ptr)
@@ -152,6 +162,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         i32 rt_str_len(ptr)
         ptr rt_closure_fn(ptr)
         ptr rt_closure_env(ptr)
+        ptr rt_closure_fn_raw(ptr)
+        ptr rt_closure_env_raw(ptr)
         ptr rt_region_new()
         void rt_region_push(ptr)
         void rt_region_pop(ptr)
@@ -322,6 +334,12 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     /** F3 flat 版本计划(函数名 → struct 参数下标;Versionize 决策,lower() 接收)。 */
     internal var flatFuns: Map<String, List<Int>> = emptyMap()
 
+    /** 无头版本计划(函数名 → 版本列表;Versionize 决策)。 */
+    internal var rawFuns: Map<String, List<RawVersion>> = emptyMap()
+
+    /** 无头版本的 Low 签名(版本名 → Sig;无头参数换成 opaque 指针)。 */
+    internal val rawSigs = mutableMapOf<String, Sig>()
+
     /** flat 版本的 Low 签名(函数名 → Sig;lower() 按 flatSignature 构建)。 */
     internal val flatSigs = mutableMapOf<String, Sig>()
 
@@ -402,6 +420,12 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             val base = baseSigs.getValue(name)
             versions.forEach { v -> constSigs[v.name] = constSignature(base, v.idx) }
         }
+        rawFuns = program.rawFuns
+        rawSigs.clear()
+        program.rawFuns.forEach { (name, versions) ->
+            val base = baseSigs.getValue(name)
+            versions.forEach { v -> rawSigs[v.name] = rawSignature(base, v.indices) }
+        }
         val sigs = baseSigs + constSigs
         val functions = buildList {
             program.functions.mapNotNullTo(this) { fn ->
@@ -416,6 +440,13 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 versions.map { v ->
                     this@CoreToLow.lowerFunctionConst(
                         this@CoreToLow.funByName.getValue(name), sigs, v
+                    )
+                }
+            }
+            program.rawFuns.flatMapTo(this) { (name, versions) ->
+                versions.map { v ->
+                    this@CoreToLow.lowerFunctionRaw(
+                        this@CoreToLow.funByName.getValue(name), sigs, rawSigs.getValue(v.name), v
                     )
                 }
             }
@@ -683,8 +714,10 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
     private fun buildStructLayouts() {
         val slotsOf = mutableMapOf<String, List<FieldSlot>>()
         val sizeOf = mutableMapOf<String, Int>()
+        val mixedOf = mutableMapOf<String, Boolean>()
         for ((name, decl) in structDecls) {
             val mixed = decl.fields.any { f -> f.sema?.let { isObjSema(it) } == true }
+            mixedOf[name] = mixed
             var cursor = if (mixed) 8 else 0
             val slots = mutableListOf<FieldSlot>()
             for (f in decl.fields) {
@@ -707,6 +740,18 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         }
         structFieldSlots = slotsOf
         structPayloadSizes = sizeOf
+        structMixed = mixedOf
+    }
+
+    /** 无头栈布局下字段相对对象基址的字节偏移：MIXED 堆 payload 的 8 字节掩码头
+     *  在无头布局里不存在（字段整体前移 8），纯标量 BLOB 不变。 */
+    internal fun stackFieldOffset(structName: String, slot: FieldSlot): Int =
+        if (structMixed[structName] == true) slot.offset - 8 else slot.offset
+
+    /** 单个标量槽的形状（大小/对齐），供无头栈槽按真实布局排布。 */
+    internal fun scalarSlotOf(sema: SemaType): FieldSlot {
+        val (bytes, align) = scalarSlotShape(sema)
+        return FieldSlot(offset = 0, size = bytes, align = align, unit = -1)
     }
 
     /** 标量字段的 (字节数, 对齐)。bool 沿用 i32 槽约定(4/4);ffi struct 内联 C 字节;
@@ -945,6 +990,22 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         return lowering.runConst(constSigs.getValue(version.name), version)
     }
 
+    /** 无头版本签名:无头参数换成 opaque 指针（调用方传无头槽/裸闭包地址）。 */
+    private fun rawSignature(base: Sig, rawIdxs: Collection<Int>): Sig {
+        val idxs = rawIdxs.toSet()
+        return base.copy(
+            params = base.params.mapIndexed { i, p ->
+                if (i in idxs) p.copy(type = LowType.Ptr(null)) else p
+            },
+        )
+    }
+
+    /** 无头版本的下降(f$raw;Versionize 决策,lower() 装配)。 */
+    private fun lowerFunctionRaw(coreFun: CoreFunction, sigs: Map<String, Sig>, sig: Sig, version: RawVersion): LowFunction {
+        val lowering = FunctionLowering(coreFun, sigs)
+        return lowering.runRaw(sig, version.indices, version.name)
+    }
+
     /** flat 签名:struct 参数(index)展开为字段标量参数,其余照常。 */
     private fun flatSignature(coreFun: CoreFunction, structIdxs: List<Int>): Sig {
         val params = mutableListOf<LowParam>()
@@ -974,7 +1035,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
 
     /**
      * flat 版本的下降(f$flat):prologue 把展开的字段参数组装成 struct 参数的
-     * **栈化栈槽**([i128 伪头, 原布局]——P1a/P2 机制整体复用:体内的 p.x 读
+     * **无头栈化栈槽**(无对象头/伪头——P1a/P2 机制整体复用:体内的 p.x 读
      * 走 lowerName 栈分支 + GEP),其余参数常规 alloca。函数体下降与原版
      * 完全一致(零体改写)——flat 版与原版的语义等价性由此构造(字段值拷贝)。
      * 多聚合参数(@mem(stack) 的 L1 语义)全拆。
@@ -1026,6 +1087,23 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
          * 决策在 Core 层（判定与契约见 Stackify/LocalUseRules），这里纯执行。
          */
         internal val stackSlots = mutableSetOf<Int>()
+
+        /** 无头栈对象/无头参数值的 temp 集合（LowTemp.id）。字段寻址、槽读写与
+         *  闭包拆解按它分派无头版本（无 Obj 头、MIXED 无掩码头）。 */
+        internal val headerlessTemps = mutableSetOf<Int>()
+
+        /** 其值是无头对象指针的绑定身份（f$raw 的 raw 参数、从无头值拷贝的局部）。 */
+        internal val headerlessBindings = mutableSetOf<Int>()
+
+        internal fun markHeaderless(v: LowValue): LowValue {
+            if (v is LowTemp) headerlessTemps += v.id
+            return v
+        }
+
+        internal fun isHeaderless(v: LowValue): Boolean = v is LowTemp && v.id in headerlessTemps
+
+        /** 当前正在下降的版本函数中，签名里按无头布局传入的参数下标（identity/fun）。 */
+        internal var rawParamIndices: Set<Int> = emptySet()
 
         /** 活动循环栈（break / continue 跳转与循环体内的 owned 释放）。 */
         /** ffi 动态界长度参数的绑定身份(形参按名字找,槽按身份取)。 */
@@ -1092,8 +1170,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         internal var lambdaTargetNls: List<LowValue> = emptyList()
 
         /**
-         * flat 版本的 run(f$flat):prologue 用栈槽组装(struct 参数从展开的
-         * 字段参数直存伪头槽,进 stackSlots——体内字段读写复用 P1a/P2 机制),
+         * flat 版本的 run(f$flat):prologue 用无头栈槽组装(struct 参数从展开的
+         * 字段参数直存无头槽,进 stackSlots——体内字段读写复用 P1a/P2 机制),
          * 其余参数常规 alloca(Low 层索引按展开偏移)。体下降/收尾与 run 一致。
          * structIdxs 多聚合全拆(@mem(stack) 的 L1 语义)。
          */
@@ -1104,13 +1182,14 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             var lowIdx = 0
             coreFun.params.forEachIndexed { coreIdx, param ->
                 if (coreIdx in structIdxs) {
-                    // 栈槽组装:flat 字段参数 → [i128 伪头, 原布局] 直存。
+                    // 栈槽组装:flat 字段参数 → 无头字段布局直存。
                     val structSema = param.type as SemaType.Struct
                     val decl = ctx.structDecls.getValue(structSema.name)
                     val slot = builder.alloca(
                         stackStructSlotTy(structSema.name, decl.fields.map { it.sema ?: SemaType.Unit }),
                         param.name,
                     )
+                    markHeaderless(slot)
                     defineSlot(param.slotId!!, slot)
                     stackSlots += param.slotId!!
                     val fieldSlots = ctx.structFieldSlots.getValue(structSema.name)
@@ -1119,7 +1198,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                         val p = LowParamRef(lowIdx, ty)
                         builder.emit(
                             LowStore(
-                                objFieldSlot(slot, fieldSlots[fi].offset), p, align = fieldSlots[fi].align
+                                fieldAddr(slot, structSema.name, fieldSlots[fi]), p, align = fieldSlots[fi].align
                             )
                         )
                         lowIdx++
@@ -1140,6 +1219,40 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
             builder.finish(sig.ret)
             return LowFunction(
                 name = flatName,
+                params = sig.params,
+                ret = sig.ret,
+                frameId = coreFun.frameId,
+                blocks = builder.build(),
+                isClosureBody = false,
+                isFfi = false,
+                isRuntime = false,
+            )
+        }
+
+        /**
+         * 无头版本的 run(f$raw):raw 参数以 opaque 指针（无对象头 payload）传入，
+         * 其绑定值标成无头；体内字段访问与相关运行时调用按无头布局下降。其余
+         * 参数与体下降与原版完全一致——等价性来自布局版本化（原版只接堆对象）。
+         */
+        fun runRaw(sig: Sig, rawIdxs: List<Int>, name: String): LowFunction {
+            this.sig = sig
+            rawParamIndices = rawIdxs.toSet()
+            builder.position(builder.newLabel("entry"))
+            ownedScopes.addLast(mutableListOf())
+            coreFun!!.params.forEachIndexed { i, p ->
+                prologueParam(i, p)
+                if (i in rawParamIndices) headerlessBindings += p.slotId!!
+            }
+            maybeAllocNlFrame()
+            maybeRegionSetup()
+            lowerBlock(coreFun.body)
+            if (!builder.terminated()) {
+                commitInout(success = true)
+                releaseAllOwned()
+            }
+            builder.finish(sig.ret)
+            return LowFunction(
+                name = name,
                 params = sig.params,
                 ret = sig.ret,
                 frameId = coreFun.frameId,
@@ -1300,7 +1413,7 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
                 deferredDynViewParams += index to param
                 return
             }
-            val ty = lowTypeOf(param.type)
+            val ty = if (index in rawParamIndices) sig.params[index].type else lowTypeOf(param.type)
             if (param.kind == BindKind.Val || param.kind == BindKind.Var) {
                 val slot = builder.alloca(ty, param.name)
                 defineSlot(param.slotId!!, slot)

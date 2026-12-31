@@ -64,6 +64,23 @@ data class CoreProgram(
      * 分派到版本。
      */
     val trustedFuns: Map<String, List<TrustedVersion>> = emptyMap(),
+    /**
+     * 无头版本计划(identity struct / fun 闭包栈化配套;Versionize pass 填充):
+     * 函数名 → 无头版本列表（每个版本记录哪些参数按无头布局传入）。CoreToLow
+     * 为每个版本产生 `f$raw` 形态的函数(无头参数传裸 payload/闭包指针;函数体内
+     * 字段访问、闭包拆解与相关运行时调用走无头通道)。调用点由 lowerNamedCall
+     * 按实参的无头集合匹配对应版本。
+     */
+    val rawFuns: Map<String, List<RawVersion>> = emptyMap(),
+)
+
+/**
+ * 一个无头版本：被调函数的 [indices] 号参数按无头布局传入（裸指针，无对象头），
+ * 版本函数名为 [name]。v1 为实际被无头实参调用的参数子集各生成一个版本。
+ */
+data class RawVersion(
+    val indices: List<Int>,
+    val name: String,
 )
 
 /**

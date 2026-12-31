@@ -11,16 +11,15 @@ import lumos.shared.identitySet
  * 调用"证明需要 CallFacts 的 CALL 画像；执行在 CoreToLow 的 lowerStackBind
  * CoreLambdaExpr 分支，标记同 [CoreBindStmt.stackSlot]）。
  *
- * 语义前提（栈闭包 `[i128 伪头, fn, env, drop]` 与堆闭包 Obj+payload 同
- * 布局）：间接调用（rt_closure_fn/env）与 lambda 体调用对栈闭包指针原样
- * 工作——创建侧是唯一的分派点。生存期：栈闭包在函数帧内，lambda 必须
- * 在当前帧存活期内被同步调用——使用白名单：
+ * 语义前提（无头栈闭包 `[fn, env, drop]`，无 Obj 头/伪头）：本帧间接调用走
+ * rt_closure_fn_raw/env_raw；传给用户函数时走被调的 f$raw 无头版本。
+ * 生存期：栈闭包在函数帧内，lambda 必须在当前帧存活期内被同步调用——使用白名单：
  * - 纯丢弃（表达式语句）；
  * - Val 转名 bind（槽直通，转名成员一并入集——别名经名字集合传递，
  *   别名实参的使用点递归同白名单）；var 转名是违规——var 槽存句柄
  *   （接管 retain、覆写/离开作用域 release），栈闭包没有可计数的 rc 头；
- * - 作为实参传给直接具名函数，且被调该参数位的使用画像 ⊆ {CALL, DROPPED}
- *   （[CallFacts]——被调在帧内同步调用，不存储/不转发/不逃逸）。
+ * - 作为实参传给直接具名函数，且被调有对应无头 fun 参数位（安全集只允许
+ *   帧内同步调用/丢弃/转发给另一个无头 fun 参数位，不存储/不逃逸）。
  *   **lambda 捕获参数必须命中 STORED**（BuildCallGraph 显式检查
  *   CoreLambdaExpr.captures）——被调把回调装进自己创建的闭包时，回调
  *   经 env 逃出当前帧，捕获本身不产生任何使用点形态；漏了这个通道，
@@ -28,9 +27,8 @@ import lumos.shared.identitySet
  *   错误，`test/StackLambdaTest.kt` 锁定）。
  *
  * 白名单的两条边界与 [LocalUseRules] 同纪律——**rc 账目对栈闭包必须是
- * 零**（伪头不初始化，任何 retain/release 都是读改写栈上垃圾，rc 恰为 0
- * 时 release 把栈地址送进 lm_free；捕获/inout/重绑路径还按"绑定槽存指针"
- * 取值，对栈闭包取到的是伪头）：
+ * 零**（无对象头可读改写；捕获/inout/重绑路径按"绑定槽存指针"取值会读到
+ * 无头闭包布局而错位）：
  * - 豁免仅在构造点的栈帧内有效：lambda 体（捕获后延迟执行）内的使用
  *   一律违规——捕获经 env 转移（对象捕获 retain + drop 释放，env 槽从
  *   绑定槽 load）；
@@ -44,7 +42,13 @@ import lumos.shared.identitySet
  * 函数内唯一——被遮蔽（同名 bind/形参）即无法归属，该函数整体不栈化
  * （保守，与 [Stackify] 的"遮蔽跳过"同纪律）。
  */
-class StackifyLambda(private val program: CoreProgram) {
+class StackifyLambda(
+    private val program: CoreProgram,
+    /** 无头版本化开关（lang.opt.constver=false 时 Versionize 关闭，栈闭包不能
+     *  作为无头实参传给被调，只允许本帧直接调用/丢弃）。 */
+    allowRawVersions: Boolean = true,
+) {
+    private val rawInfo: IdentityRawAnalysis? = if (allowRawVersions) IdentityRawAnalysis(program) else null
 
     /** 判定集（纯读，CoreVerifier 契约的单一事实源；无 callFacts 时为空）。 */
     fun decide(): Set<CoreBindStmt> {
@@ -272,9 +276,13 @@ class StackifyLambda(private val program: CoreProgram) {
 
     /** 被调 callee 的第 idx 位参数画像是否 ⊆ {CALL, DROPPED}(同帧回调)。 */
     private fun calleeCallOnly(callee: String, idx: Int, facts: lumos.ast.core.CallFacts): Boolean {
+        // 无头闭包传给被调要求被调有对应的无头版本（fun 参数位）。
+        val info = rawInfo ?: return false
+        if (!info.isFunRawParam(callee, idx)) return false
         val uses = facts.paramUses[callee]?.getOrNull(idx) ?: return false
         return uses.forms.all {
-            it == lumos.ast.core.ParamUseForm.CALL || it == lumos.ast.core.ParamUseForm.DROPPED
+            it == lumos.ast.core.ParamUseForm.CALL || it == lumos.ast.core.ParamUseForm.DROPPED ||
+                it == lumos.ast.core.ParamUseForm.FORWARDED
         }
     }
 }

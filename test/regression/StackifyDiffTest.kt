@@ -214,6 +214,33 @@ class StackifyDiffTest : LumosTest() {
                 return 0
             }
         """,
+        // 非逃逸 identity struct:本地别名共享同一栈槽,字段写穿与 same 两态等价。
+        "identity-local" to """
+            identity struct Cell { v: i32 }
+            act main -> i32 {
+                val a = Cell#{ v: 1 }
+                val b = a
+                b.v = 99
+                print(a.v)
+                print(if same(a, b) { 1 } else { 0 })
+                val c = Cell#{ v: 1 }
+                print(if same(a, c) { 0 } else { 1 })
+                return 0
+            }
+        """,
+        // 带对象字段的 identity struct:栈记录持有对象字段,写入与帧尾释放两态等价。
+        "identity-mixed-local" to """
+            identity struct Tag { name: string }
+            act main -> i32 {
+                val t = Tag#{ name: "x" }
+                val u = t
+                u.name = "y"
+                print(t.name)
+                u.name = t.name + "!"
+                print(t.name)
+                return 0
+            }
+        """,
         // MIXED 记录在循环里构造,continue/break 提前离开作用域(两态的释放路径必须等价)。
         "mixed-record-loop" to """
             struct Name { first: string, last: string, hits: i32 }

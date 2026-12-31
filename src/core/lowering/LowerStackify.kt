@@ -1,5 +1,6 @@
 package lumos.core.lowering
 
+import lumos.ast.NumArith
 import lumos.ast.SemaType
 import lumos.ast.VariantSymbol
 import lumos.ast.core.*
@@ -7,9 +8,10 @@ import lumos.ast.low.*
 
 /**
  * 栈化执行（P1a，决策在 Core 层的 Stackify pass，标记为 CoreBindStmt.stackSlot）：
- * 栈槽 = `[i128 伪头, 原布局]` 的 alloca——伪头 16 字节使 objFieldSlot/
- * recordI32Slot 的"Obj 头 + 偏移"寻址原样命中；槽即对象本体（lowerName
- * 对栈名直接返回槽地址，不 load）。
+ * 栈槽 = `[原布局]` 的 alloca——无对象头、无伪头；字段从槽基址 0 起按无头布局
+ * 寻址（MIXED 也没有堆 payload 的 8 字节掩码头），槽即对象本体（lowerName 对栈名
+ * 直接返回槽地址，不 load）。需要对象布局语义的访问走无头通道（LowerInlineAccess
+ * 的 objFieldSlot/fieldAddr/slotObj* 与 rt_*_raw 运行时版本）。
  *
  * rc 消除是结构性的：栈名 LV.owned 恒 false——borrowReceiver/dropOwnedTemp
  * 的 owned 守卫天然 no-op；栈名不登记 ownedScopes（无帧释放）。逃逸白名单
@@ -31,13 +33,14 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             val values = LinkedHashMap<String, LowValue>()
             for ((name, e) in ctor.fields) values[name] = lowerExpr(e).value
             val slot = builder.alloca(stackStructSlotTy(ctor.typeName, decl.fields.map { it.sema ?: SemaType.Unit }), stmt.name)
+            markHeaderless(slot)
             defineSlot(stmt.slotId!!, slot)
             decl.fields.forEach { f ->
                 var v = values[f.name] ?: zeroValue(LowI32)
                 val fs = fieldSema[f.name] ?: SemaType.Unit
                 if (fs == SemaType.Bool) v = widenBoolToI32(v)
                 val s = ctx.fieldSlot(ctor.typeName, f.name)
-                builder.emit(LowStore(objFieldSlot(slot, s.offset), v, align = s.align))
+                builder.emit(LowStore(fieldAddr(slot, ctor.typeName, s), v, align = s.align))
             }
         }
 
@@ -47,6 +50,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             val payload = ctor.args.singleOrNull()?.let { lowerExpr(it).value }
             val slotCount = ctx.variantSlotCount.getValue(sym.variantTypeName)
             val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, slotCount), stmt.name)
+            markHeaderless(slot)
             defineSlot(stmt.slotId!!, slot)
             // tag 在 i32 槽 0,载荷 i32 槽 1(record 变体的槽约定;bool 载荷加宽)。
             inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
@@ -58,24 +62,24 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
         }
 
         is CoreMutNewExpr -> {
-            // mut 盒消除(单别名,Core 层判定):伪头槽 [I128, T] 直接装初值——
+            // mut 盒消除(单别名,Core 层判定):无头槽 [T] 直接装初值——
             // boxSlotRead/assignDeref 的 objFieldSlot(槽, 0) 寻址原样命中
             // (P2 寻址通用),读写路径零改动;无盒 Obj、无 rc 账目。
             val elem = (ctor.type as? SemaType.Mut)?.elem ?: SemaType.Error
             var v = lowerExpr(ctor.value).value
             if (elem == SemaType.Bool) v = widenBoolToI32(v)
             val slot = builder.alloca(stackMutSlotTy(elem), stmt.name)
+            markHeaderless(slot)
             defineSlot(stmt.slotId!!, slot)
             builder.emit(LowStore(objFieldSlot(slot, 0), v))
         }
 
         is CoreLambdaExpr -> {
             // lambda 栈化(F1c,StackifyLambda 判定):{fn, env, drop} 三字段
-            // 值放栈槽(零堆零 rc)——[i128 伪头, fn, env, drop] 与堆闭包
-            // Obj+payload 同布局,间接调用(rt_closure_fn/env)与 lambda 体
-            // 调用对栈闭包指针原样工作。v1 候选保证全标量捕获(env = 捕获
-            // 槽数组,无 drop 函数)且无非局部退出(env 无 nl/转发槽——
-            // 布局与 runLambda 的 capBase=0 对齐)。
+            // 值放无头栈槽(零堆零 rc)——无头布局与堆闭包 payload 同偏移但无
+            // Obj 头；间接调用侧按句柄是否无头分派 rt_closure_fn_raw/env_raw。
+            // v1 候选保证全标量捕获(env = 捕获槽数组,无 drop 函数)且无非局部
+            // 退出(env 无 nl/转发槽——布局与 runLambda 的 capBase=0 对齐)。
             val lam = ctor
             val retType = if (ctx.isVoidType(lam.inferredRetType)) null else ctx.lowTypeOf(lam.inferredRetType)
             val lamName = "lambda.${ctx.lambdaCounter++}"
@@ -89,25 +93,23 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             val body = newLambdaLowering(null, sigs, lamCtx).runLambda()
             ctx.extraFns += body
 
-            // 栈闭包块:[i128 伪头, fn, env, drop](与 rt_new_closure 的
-            // Obj 头 16B + {fn, env, drop} payload 同布局)。
+            // 无头栈闭包块:[fn, env, drop]（无 Obj 头/伪头）。
             val block = builder.alloca(
                 LowType.Struct(
                     "closure\$stk",
-                    listOf(STACK_HEADER, LowType.Ptr(null), LowType.Ptr(null), LowType.Ptr(null)),
+                    listOf(LowType.Ptr(null), LowType.Ptr(null), LowType.Ptr(null)),
                 ),
                 stmt.name,
             )
-            // fn 指针字段(payload+0)。
+            markHeaderless(block)
+            // fn 指针字段(无头布局偏移 0)。
             builder.emit(LowStore(objFieldSlot(block, 0), LowFuncRef(lamName, LowType.Func(
                 listOf(LowType.Ptr(null)) + lam.params.map { ctx.lowTypeOf(it.second) },
                 retType,
             ))))
             // env 块:标量捕获直存栈上的 env 槽(捕获源 load;无 retain——
             // 源与 lambda 同帧,标量无 rc)。与堆闭包同一布局(EnvCaptureLayout):
-            // 8 字节槽栅格,逐单元写入,与 LowEnvLoad 的读法对称。此前 env 块的
-            // 类型是「捕获类型组成的结构体」、却按「捕获序号 × 结构体大小」寻址——
-            // 第二个捕获起写到块外,lambda 体按 槽号 × 8 读到的不是它。
+            // 8 字节槽栅格,逐单元写入,与 LowEnvLoad 的读法对称。
             val layout = EnvCaptureLayout.of(lam.captures.map { ctx.lowTypeOf(it.type) }, 0)
             val envBlock = builder.alloca(
                 LowType.Struct("env\$stk", List(layout.slots) { LowI64 }), "env.stk"
@@ -133,15 +135,15 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
                     builder.emit(LowStore(capAddr, v, align = ctx.envCellAlign(cellTy)))
                 }
             }
-            // env/drop 字段紧随 fn、按指针宽度排列(与 rt 的 struct Closure 同布局)。
-            // 32 位目标是 +4/+8(块共 28 字节)——按 8 字节写会把 drop 写到块外,踩坏
+            // env/drop 字段紧随 fn、按指针宽度排列(无头布局偏移 ptrBytes/2*ptrBytes)。
+            // 32 位目标是 +4/+8(块共 12 字节)——按 8 字节写会把 drop 写到块外,踩坏
             // 相邻的栈槽。标量捕获无 drop,写 null。
             builder.emit(LowStore(objFieldSlot(block, ctx.ptrBytes), envBlock))
             builder.emit(LowStore(objFieldSlot(block, 2 * ctx.ptrBytes), LowConstNull(LowType.Ptr(null))))
-            // 登记用 opaque 句柄(与堆闭包同型 Ptr(null);同地址——间接调用
-            // 侧的 rt_closure_fn/env 读字段原样工作)。
+            // 登记用 opaque 句柄(无头标记沿句柄传播;间接调用侧分派 raw 版本)。
             val opaque = builder.temp(LowType.Ptr(null))
             builder.emit(LowCast(opaque, block, LowType.Ptr(null), LowCastKind.BitCast))
+            markHeaderless(opaque)
             defineSlot(stmt.slotId!!, opaque)
         }
 
@@ -150,6 +152,7 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
             if (sym is VariantSymbol) {
                 // 无载荷变体的引用:tag 槽即对象。
                 val slot = builder.alloca(stackVariantSlotTy(sym.variantTypeName, 1), stmt.name)
+                markHeaderless(slot)
                 defineSlot(stmt.slotId!!, slot)
                 inlineI32Store(recordI32Slot(slot, 0), LowConstInt(sym.tag.toLong(), LowI32))
             } else {
@@ -165,9 +168,9 @@ internal fun CoreToLow.FunctionLowering.lowerStackBind(stmt: CoreBindStmt) {
 
 /**
  * 栈上 MIXED 记录(带对象字段的值 struct;判定见 Stackify.isMixedStructCtor):槽 =
- * [伪头, MIXED payload(8 字节掩码头 + 字段)],登记为不透明句柄——字段读
- * (rt_slot_obj)与寻址同堆记录。对象字段的所有权与堆记录逐条对应:构造时
- * rt_set_slot_obj 的「retain 新值 / owned 转移」在此内联为 store + 借用 retain
+ * 无头布局 [字段]（无 Obj 头、无 8 字节掩码头），登记为不透明句柄——字段寻址走
+ * 无头偏移，对象字段读写走 rt_*_raw 版本。对象字段的所有权与堆记录逐条对应:
+ * 构造时 rt_set_slot_obj 的「retain 新值 / owned 转移」在此内联为 store + 借用 retain
  * (rt_set_slot_obj 还会 release 槽内旧值,栈槽初值未定义,不能直接调它);释放时机
  * 与堆记录被 release 的时机相同(记录所属的词法帧:块尾、break/continue/return/
  * fail 的提前释放),只是记录本体不 free,改为逐对象字段 release
@@ -189,28 +192,29 @@ internal fun CoreToLow.FunctionLowering.lowerStackMixedRecord(
     }
     val payloadSize = ctx.structPayloadSizes.getValue(ctor.typeName)
     val slots = ctx.structFieldSlots.getValue(ctor.typeName)
-    // 栈槽必须装下每个字段:偏移与 payload 大小出自同一张布局表(buildStructLayouts),
-    // 字段末端超出 payload 意味着两者失配——此后每次字段访问都会越出 alloca。
+    // 无头栈布局没有 8 字节掩码头：总大小 = payload - 8，字段偏移整体前移 8。
+    val stackSize = payloadSize - 8
+    check(stackSize >= 0) { "CoreToLow: MIXED 记录 ${ctor.typeName} 的 payload 小于掩码头" }
     slots.forEachIndexed { i, s ->
-        check(s.offset + s.size <= payloadSize) {
-            "CoreToLow: MIXED 记录 ${ctor.typeName} 的字段 ${decl.fields[i].name} 超出 payload" +
-                "(偏移 ${s.offset} + ${s.size} 字节 > $payloadSize)"
+        val off = ctx.stackFieldOffset(ctor.typeName, s)
+        check(off >= 0 && off + s.size <= stackSize) {
+            "CoreToLow: MIXED 记录 ${ctor.typeName} 的字段 ${decl.fields[i].name} 超出无头 payload" +
+                "(偏移 $off + ${s.size} 字节 > $stackSize)"
         }
     }
-    val slot = builder.alloca(stackMixedSlotTy(ctor.typeName, payloadSize), stmt.name)
-    // MIXED payload 头:低 4 字节是对象槽掩码(与 rt_new_mixed 写入的一致),其余清零。
-    inlineI32Store(objFieldSlot(slot, 0), LowConstInt(mixedMask(ctor.typeName, fieldSema).toLong(), LowI32))
-    inlineI32Store(objFieldSlot(slot, 4), ctx.zeroI32)
+    val slot = builder.alloca(stackMixedSlotTy(ctor.typeName, stackSize), stmt.name)
+    markHeaderless(slot)
     val objFieldOffsets = mutableListOf<Int>()
     decl.fields.forEachIndexed { i, f ->
         val fs = fieldSema.getValue(f.name)
         val s = slots[i]
-        val addr = objFieldSlot(slot, s.offset)
+        val off = ctx.stackFieldOffset(ctor.typeName, s)
+        val addr = objFieldSlot(slot, off)
         if (isObj(fs)) {
             val v = values[f.name] ?: zeroValue(objPtr)
             builder.emit(LowStore(addr, v, align = 8))
             if (ownedFields[f.name] != true) retain(v, objPtr)
-            objFieldOffsets += s.offset
+            objFieldOffsets += off
         } else {
             var v = values[f.name] ?: zeroValue(LowI32)
             if (fs == SemaType.Bool) v = widenBoolToI32(v)
@@ -219,20 +223,17 @@ internal fun CoreToLow.FunctionLowering.lowerStackMixedRecord(
     }
     val handle = builder.temp(objPtr)
     builder.emit(LowCast(handle, slot, objPtr, LowCastKind.BitCast))
+    markHeaderless(handle)
     defineSlot(stmt.slotId!!, handle)
     ownedScopes.last() += OwnedEntry.StackRecord(handle, objFieldOffsets)
 }
 
-/** 伪头 i128:16 字节,对齐 16——与 Obj 头同宽,字段偏移整体后移 16。 */
-private val STACK_HEADER = LowType.Int(128)
-
 /**
- * MIXED 记录的栈槽类型:[伪头, payloadSize/8 × i64]——MIXED payload 以 8 字节掩码头
- * 起、按 8 字节取整;字段经 objFieldSlot 的字节偏移与显式对齐访问,槽类型只需总大小
- * 与对齐(不小于 8)正确。
+ * MIXED 记录的栈槽类型:[stackSize/8 × i64]（无头布局，无掩码头；stackSize 按 8 字节取整）。
+ * 字段经 objFieldSlot 的无头字节偏移与显式对齐访问,槽类型只需总大小与对齐正确。
  */
-private fun stackMixedSlotTy(name: String, payloadSize: Int): LowType.Struct =
-    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + List(payloadSize / 8) { LowI64 })
+private fun stackMixedSlotTy(name: String, stackSize: Int): LowType.Struct =
+    LowType.Struct("$name\$stk", List(stackSize / 8) { LowI64 })
 
 /**
  * 单逃逸装箱(F1b):栈槽拷贝成 rt 对象——struct 逐字段(候选保证全标量)、
@@ -251,7 +252,7 @@ internal fun CoreToLow.FunctionLowering.boxStackSlot(slot: LowValue, sema: SemaT
             val fs = f.sema ?: SemaType.Unit
             val ty = ctx.lowTypeOf(fs)
             val v = builder.temp(ty)
-            builder.emit(LowLoad(v, objFieldSlot(slot, slots[i].offset), ty, align = slots[i].align))
+            builder.emit(LowLoad(v, fieldAddr(slot, sema.name, slots[i]), ty, align = slots[i].align))
             builder.emit(LowStore(objFieldSlot(obj, slots[i].offset), v, align = slots[i].align))
         }
         obj
@@ -272,14 +273,104 @@ internal fun CoreToLow.FunctionLowering.boxStackSlot(slot: LowValue, sema: SemaT
     else -> error("CoreToLow: 栈化逃逸装箱只支持 struct/variant(得到 $sema)")
 }
 
-/** struct 的栈槽类型:[伪头, 原字段布局](LLVM 自然对齐 = buildStructLayouts 的 offset 规则)。 */
-internal fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct =
-    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + fieldSema.map { ctx.lowTypeOf(it) })
+/** struct 的栈槽类型:无头字段布局。槽类型必须与 buildStructLayouts 的字节偏移严格一致——
+ *  bool/tribool 在槽里按 4 字节 i32 存,不能直接用 LLVM 的 i1（会缩成 1 字节并越出 alloca）;
+ *  非 2 的幂位宽等自然对齐与槽对齐不同的字段用字节栅格并显式补 padding。 */
+internal fun CoreToLow.FunctionLowering.stackStructSlotTy(name: String, fieldSema: List<SemaType>): LowType.Struct {
+    val payload = ctx.structPayloadSizes.getValue(name)
+    if (ctx.structMixed[name] == true) return stackMixedSlotTy(name, payload - 8)
+    val slots = ctx.structFieldSlots.getValue(name)
+    return stackSlotLayoutTy(
+        "$name\$stk",
+        fieldSema.zip(slots) { sema, s -> Triple(sema, ctx.stackFieldOffset(name, s), s) },
+        payload,
+    )
+}
 
-/** record 变体的栈槽类型:[伪头, slotCount × i32](tag/payload 槽约定)。 */
+/** record 变体的栈槽类型:[slotCount × i32]（无伪头；tag/payload 槽约定）。 */
 private fun CoreToLow.FunctionLowering.stackVariantSlotTy(name: String, slotCount: Int): LowType.Struct =
-    LowType.Struct("$name\$stk", listOf(STACK_HEADER) + List(slotCount) { LowI32 })
+    LowType.Struct("$name\$stk", List(slotCount) { LowI32 })
 
-/** mut 盒消除后的栈槽:[伪头, 元素](元素按 8 字节栅格对齐,与盒单槽约定一致)。 */
-private fun CoreToLow.FunctionLowering.stackMutSlotTy(elem: SemaType): LowType.Struct =
-    LowType.Struct("mut\$stk", listOf(STACK_HEADER, ctx.lowTypeOf(elem)))
+/** mut 盒消除后的栈槽:[元素]（无伪头；元素按自身槽形排布）。 */
+private fun CoreToLow.FunctionLowering.stackMutSlotTy(elem: SemaType): LowType.Struct {
+    val s = ctx.scalarSlotOf(elem)
+    return stackSlotLayoutTy("mut\$stk", listOf(Triple(elem, 0, s)), s.size)
+}
+
+/** 按 (字段类型, 目标偏移, 槽形) 构造字节精确的无头栈槽 LLVM 类型:显式字节 padding
+ *  填满偏移空隙,存储字段类型只保证不超过槽的对齐与大小;整体对齐不足时补零长数组。 */
+private fun CoreToLow.FunctionLowering.stackSlotLayoutTy(
+    name: String,
+    fields: List<Triple<SemaType, Int, FieldSlot>>,
+    totalSize: Int,
+): LowType.Struct {
+    val out = mutableListOf<LowType>()
+    var cursor = 0
+    var maxAlign = 1
+    var storageMaxAlign = 1
+    for ((sema, offset, s) in fields) {
+        require(offset >= cursor) { "CoreToLow: 栈槽 $name 字段偏移重叠($offset < $cursor)" }
+        if (offset > cursor) out += LowType.Array(LowI8, offset - cursor)
+        val storage = stackFieldStorageTy(sema, s)
+        out += storage
+        cursor = offset + s.size
+        maxAlign = maxOf(maxAlign, s.align)
+        storageMaxAlign = maxOf(storageMaxAlign, storageAlign(storage))
+    }
+    if (totalSize > cursor) out += LowType.Array(LowI8, totalSize - cursor)
+    if (maxAlign > storageMaxAlign) out += LowType.Array(alignMarkerTy(maxAlign), 0)
+    if (out.isEmpty()) out += LowI8
+    return LowType.Struct(name, out)
+}
+
+/** 字段的栈存储类型:常见标量保留直观类型,其余按槽大小/对齐选整数数组栅格。 */
+private fun CoreToLow.FunctionLowering.stackFieldStorageTy(sema: SemaType, s: FieldSlot): LowType = when {
+    sema == SemaType.Bool || sema == SemaType.Tribool || sema == SemaType.Char -> LowI32
+    sema is SemaType.Variant && sema.name in ctx.flatVariants -> LowI32
+    sema is SemaType.Bits && sema.arith == NumArith.Float &&
+        (sema.width == 32 || sema.width == 64) &&
+        s.size == sema.width / 8 && s.align == s.size -> LowType.Float(sema.width)
+    sema is SemaType.Bits && sema.arith != NumArith.Float &&
+        sema.width in setOf(8, 16, 32, 64) &&
+        s.size == sema.width / 8 && s.align == s.size -> LowType.Int(sema.width)
+    (sema is SemaType.Addr || sema is SemaType.Opaque) &&
+        s.size == ctx.ptrBytes && s.align == ctx.ptrBytes -> LowType.Ptr(null)
+    else -> storageArrayTy(s.size, s.align)
+}
+
+private fun storageArrayTy(size: Int, align: Int): LowType {
+    val elem = when {
+        align >= 8 && size % 8 == 0 -> LowI64
+        align >= 4 && size % 4 == 0 -> LowI32
+        align >= 2 && size % 2 == 0 -> LowType.Int(16)
+        else -> LowI8
+    }
+    val unit = when (elem) {
+        LowI64 -> 8
+        LowI32 -> 4
+        LowType.Int(16) -> 2
+        else -> 1
+    }
+    return LowType.Array(elem, size / unit)
+}
+
+private fun CoreToLow.FunctionLowering.storageAlign(t: LowType): Int = when (t) {
+    is LowType.Int -> when {
+        t.width <= 8 -> 1
+        t.width <= 16 -> 2
+        t.width <= 32 -> 4
+        else -> 8
+    }
+    is LowType.Float -> if (t.width <= 32) 4 else 8
+    is LowType.Ptr -> ctx.ptrBytes
+    is LowType.Array -> storageAlign(t.elem)
+    else -> 1
+}
+
+private fun alignMarkerTy(align: Int): LowType = when {
+    align >= 16 -> LowType.Int(128)
+    align >= 8 -> LowI64
+    align >= 4 -> LowI32
+    align >= 2 -> LowType.Int(16)
+    else -> LowI8
+}

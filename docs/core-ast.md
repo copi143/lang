@@ -32,8 +32,8 @@ Source
   -> CheckedArithmetic（@checked 局部值域与数组下标证明及检查消除，见 docs/checked-arithmetic.md）
   -> FfiPermissionCheck（ffi 调用点的 @notAlias 实参按 AliasFlow 别名组检查，见 docs/pointer-safety.md §3.2）
   -> FieldWriteFusion（盒内值元素续写的三语句下降产物融合为单字段写）
-  -> EscapeAnalysis（值 struct 构造点的逃逸判定与小对象分层，结果写入 CoreProgram.stackPlaced；Stackify 据此放行带对象字段的 struct 的栈化）
-  -> Stackify / CallGraph / StackifyLambda / Versionize（栈化决策、调用事实、版本化决策；形态保持 Monomorphic）
+  -> EscapeAnalysis（值 struct 构造点的逃逸判定与小对象分层，结果写入 CoreProgram.stackPlaced；Stackify 据此放行带对象字段 struct 与 identity struct 的无头栈化）
+  -> Stackify / CallGraph / StackifyLambda / Versionize（栈化决策、调用事实、版本化决策（含 identity/fun 无头版本 f$raw）；形态保持 Monomorphic）
   -> MemoryFlow（盒初始化数据流验证，见 docs/pointer-safety.md §3.1）
   -> SlotResolve / NoHeap（绑定身份、@mem 契约验证）
   -> CoreLastUse（Core 上的末次使用分析）

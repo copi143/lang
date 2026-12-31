@@ -39,6 +39,12 @@ import lumos.shared.identitySet
  */
 class Versionize(private val program: CoreProgram) {
 
+    /** identity struct 名集（flat/无头版本互斥判定用）。 */
+    private val identityStructs: Set<String> = program.decls
+        .filterIsInstance<StructDecl>()
+        .filter { it.identity }
+        .mapTo(mutableSetOf()) { it.name }
+
     /** 每函数的常量版本数预算(F4 代价模型第一块:版本爆炸的硬上限)。 */
     internal val CONST_VERSION_BUDGET = 2
 
@@ -46,6 +52,8 @@ class Versionize(private val program: CoreProgram) {
         val facts = program.callFacts ?: return program
         val flatFuns = linkedMapOf<String, List<Int>>()
         val flatCalls = identitySet<CoreCallExpr>()
+        val rawAnalysis = IdentityRawAnalysis(program)
+        val rawFuns = decideRaw(rawAnalysis)
 
         for (fn in program.functions) {
             val idxs = flatCandidateIdxs(fn, facts)
@@ -109,14 +117,14 @@ class Versionize(private val program: CoreProgram) {
         }
 
         // F3-A 常量版本化:与 flat 互斥(已在 flat 计划的函数不再产生常量版本)。
-        val constPlan = decideConst(flatFuns.keys)
+        val constPlan = decideConst(flatFuns.keys + rawFuns.keys)
         constPlan.callVersions.forEach { (call, version) -> call.constCallee = version }
 
         // F3-D 边界可信版本化:与 flat/const 互斥的第三类版本(一函数一套)。
-        val trustedPlan = decideTrusted(flatFuns.keys + constPlan.funs.keys)
+        val trustedPlan = decideTrusted(flatFuns.keys + constPlan.funs.keys + rawFuns.keys)
         trustedPlan.callVersions.forEach { (call, version) -> call.trustedCallee = version }
-        if (flatFuns.isEmpty() && constPlan.funs.isEmpty() && trustedPlan.funs.isEmpty()) return program
-        var result = program.copy(flatFuns = flatFuns, constFuns = constPlan.funs, trustedFuns = trustedPlan.funs)
+        if (flatFuns.isEmpty() && constPlan.funs.isEmpty() && trustedPlan.funs.isEmpty() && rawFuns.isEmpty()) return program
+        var result = program.copy(flatFuns = flatFuns, constFuns = constPlan.funs, trustedFuns = trustedPlan.funs, rawFuns = rawFuns)
         if (trustedPlan.funs.isNotEmpty()) {
             // 版本函数(副本)并入 functions——同 ABI 签名,CoreToLow 照常
             // 降级(下标免检查——判定副本的 boundsProven 标记经 TrustedCopy
@@ -133,6 +141,70 @@ class Versionize(private val program: CoreProgram) {
             result = result.copy(functions = result.functions + extraFns)
         }
         return result
+    }
+
+    // ----- identity struct 无头版本（f$raw） -----
+
+    /**
+     * 无头版本计划（纯读）：只给「实际会被无头实参调用」的候选函数/参数子集
+     * 产生 `f$raw` 版本。种子是各函数里传给候选函数安全参数位的栈化名
+     * （identity struct 或栈闭包）；再沿每个已选无头版本的 raw 参数（含 Val
+     * 别名）转发闭包传播。普通堆对象调用仍走原版，只有无头调用链产生无头版本；
+     * 同一函数的多组无头参数子集各得一个版本，调用点按实参的无头集合匹配。
+     */
+    private fun decideRaw(analysis: IdentityRawAnalysis): Map<String, List<RawVersion>> {
+        val candidates = analysis.safeRawParams()
+        if (candidates.isEmpty()) return emptyMap()
+        val fnByName = program.functions.associateBy { it.name }
+        val needed = linkedMapOf<String, LinkedHashSet<List<Int>>>()
+        var changed = true
+
+        fun scan(fn: CoreFunction, names: Set<String>) {
+            if (names.isEmpty()) return
+            object : CoreWalk() {
+                override fun walkExpr(expr: CoreExpr) {
+                    if (expr is CoreCallExpr) {
+                        val callee = expr.callee as? CoreNameExpr
+                        val calleeName = (callee?.symbol as? FunSymbol)?.name
+                        val safeIdxs = calleeName?.let { candidates[it] }
+                        if (calleeName != null && safeIdxs != null) {
+                            val mask = safeIdxs.filter { idx ->
+                                val arg = expr.args.getOrNull(idx)
+                                arg is CoreNameExpr && arg.name in names &&
+                                    analysis.isHeaderlessType(arg.type)
+                            }
+                            if (mask.isNotEmpty()) {
+                                val masks = needed.getOrPut(calleeName) { linkedSetOf() }
+                                if (masks.add(mask)) changed = true
+                            }
+                        }
+                    }
+                    super.walkExpr(expr)
+                }
+            }.walkBlock(fn.body)
+        }
+
+        for (fn in program.functions) {
+            scan(fn, stackNamesOf(fn))
+        }
+        while (changed) {
+            changed = false
+            val snapshot = needed.mapValues { it.value.toList() }
+            for ((fnName, masks) in snapshot) {
+                val fn = fnByName[fnName] ?: continue
+                for (mask in masks) {
+                    scan(fn, stackNamesOf(fn) + analysis.headerlessNames(fn, mask))
+                }
+            }
+        }
+        return needed.mapValues { (fnName, masks) ->
+            val singleCandidate = candidates.getValue(fnName).size == 1
+            masks.sortedBy { it.joinToString(",") }.map { mask ->
+                val name = if (singleCandidate) "$fnName\$raw"
+                else "$fnName\$raw" + mask.joinToString("_")
+                RawVersion(mask, name)
+            }
+        }
     }
 
     // ----- F3-D 边界可信版本化 -----
@@ -393,6 +465,8 @@ class Versionize(private val program: CoreProgram) {
      *  非聚合参数全标量、无 lambda、非 ffi、非编译器生成名。 */
     internal fun flatCandidateIdxs(fn: CoreFunction, facts: CallFacts): List<Int> {
         if (fn.isFfi || '$' in fn.name) return emptyList()
+        // identity struct 参数走无头版本（f$raw）或原版，不拆字段 flat（一函数一套版本机制）。
+        if (fn.params.any { (it.type as? SemaType.Struct)?.name in identityStructs }) return emptyList()
         // @mem(region)(L3):体内分配走 region,版本化 v1 不叠加(与 memStack 同理)。
         if (fn.memRegion) return emptyList()
         // lambda 体(NL/捕获)v1 排除。

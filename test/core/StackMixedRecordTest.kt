@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
  * 判定（Stackify）：构造点先经 EscapeAnalysis 判为「不逃逸的小对象」
  * （CoreProgram.stackPlaced），且全部使用落在 MIXED 白名单内（字段读、纯丢弃、Val
  * 转名；==/!= 走 rt 深比较，不在列）。执行（LowerStackify.lowerStackMixedRecord）：
- * 槽 = [伪头, MIXED payload]，对象字段的所有权与堆记录逐条对应，记录所属帧的每条
+ * 槽 = 无头布局 [字段]（无 Obj 头、无 8 字节掩码头），对象字段的所有权与堆记录逐条对应，记录所属帧的每条
  * 出口路径上各 release 一次——漏一条是泄漏，多一条是双重释放；运行时的对象来自
  * mmap 的 TLSF 区，ASan/LSan 看不到对象级泄漏，所以这里对 IR 做结构计数。
  */
@@ -35,9 +35,9 @@ class StackMixedRecordTest : LumosTest() {
 
     private val ssa = "(?:%\"[^\"]*\"|%[-\\w.$]+)"
 
-    /** 栈上 MIXED 记录的槽：`[i128 伪头, 至少 2 × i64]`（payload = 8 字节掩码头 + 至少一个对象槽）。 */
+    /** 栈上 MIXED 记录的槽：`[至少 2 × i64]`（无头布局，无伪头/掩码头）。 */
     private fun stackRecordSlots(body: String): Set<String> =
-        Regex("($ssa) = alloca \\{ i128, i64, i64[^}]*\\}").findAll(body).map { it.groupValues[1] }.toSet()
+        Regex("($ssa) = alloca \\{ i64, i64[^}]*\\}").findAll(body).map { it.groupValues[1] }.toSet()
 
     /** 栈槽对象字段的释放点：从槽 GEP → load ptr → rt_release 的指令序列，按偏移合计次数。 */
     private fun fieldReleasesByOffset(body: String): Map<Int, Int> {
@@ -67,8 +67,8 @@ class StackMixedRecordTest : LumosTest() {
         return out
     }
 
-    // Name 的对象字段偏移：伪头 16 + 掩码头 8 → first@24、last@32（hits 是标量，@40）。
-    private val bothFields = mapOf(24 to 1, 32 to 1)
+    // Name 的无头字段偏移：first@0、last@8（hits 是标量，@16）。
+    private val bothFields = mapOf(0 to 1, 8 to 1)
 
     @Test
     fun nonEscapingRecordIsStackPlaced() {
@@ -129,7 +129,7 @@ class StackMixedRecordTest : LumosTest() {
         assertTrue("rt_new_mixed" !in body, body)
         assertEquals(3, Regex("ret i32").findAll(body).count(), body)
         // 三条 return 路径，每条释放两个字段
-        assertEquals(mapOf(24 to 3, 32 to 3), fieldReleasesByOffset(body))
+        assertEquals(mapOf(0 to 3, 8 to 3), fieldReleasesByOffset(body))
         this run src expect "120\n5\n3\n"
     }
 
@@ -160,7 +160,7 @@ class StackMixedRecordTest : LumosTest() {
         assertTrue("rt_new_mixed" !in body, body)
         assertEquals(2, stackRecordSlots(body).size, body)
         // 内层记录：continue、break、块尾三条路径；外层记录：外层块尾一条路径
-        assertEquals(mapOf(24 to 4, 32 to 4), fieldReleasesByOffset(body))
+        assertEquals(mapOf(0 to 4, 8 to 4), fieldReleasesByOffset(body))
         this run src expect "1243\n"
     }
 
@@ -220,12 +220,13 @@ class StackMixedRecordTest : LumosTest() {
                     return 0
                 }
             """ to "19\n",
-            // identity struct：真引用语义，不栈化
+            // identity struct 逃逸（被调返回句柄）：仍留在堆上
             """
                 identity struct Tag { name: string }
+                fun keep(t: Tag) -> Tag { return t }
                 act main -> i32 {
                     val t = Tag#{ name: "x" }
-                    print(t.name)
+                    print(keep(t).name)
                     return 0
                 }
             """ to "x\n",

@@ -279,17 +279,15 @@ internal fun CoreToLow.FunctionLowering.lowerField(expr: CoreFieldExpr): LV {
         builder.emit(LowCast(typed, raw, LowType.Ptr(structTy), LowCastKind.BitCast))
         LV(typed, false)
     } else if (isObj(expr.type)) {
-        // obj 字段读取是借用。
-        val t = builder.temp(objPtr)
-        callRt(t, "rt_slot_obj", listOf(recv.value, LowConstInt(slot.unit.toLong(), LowI32)))
-        LV(t, false)
+        // obj 字段读取是借用；无头对象走 rt_slot_obj_raw。
+        LV(slotObjRead(recv.value, slot.unit), false)
     } else {
         // 标量字段：按布局偏移取字段地址，类型化 load（真实宽度，无适配）。
         // bool 沿用 i32 槽约定：pointee 为 i32，读出截到 i1。
-        // 布局透明化:字段地址 = Obj 头 + 编译期 offset(替代 rt_field_slot)。
+        // 布局透明化:按对象是否有头选择字段地址。
         val fieldTy = if (expr.type == SemaType.Bool) LowI32 else ctx.lowTypeOf(expr.type)
         val raw = builder.temp(fieldTy)
-        val addr = objFieldSlot(recv.value, slot.offset)
+        val addr = fieldAddr(recv.value, structName, slot)
         builder.emit(LowLoad(raw, addr, fieldTy, align = slot.align))
         when {
             // bool 字段按 i32 槽存储,读出截到 i1。
@@ -438,8 +436,7 @@ internal fun CoreToLow.FunctionLowering.lowerIndex(expr: CoreIndexExpr): LV {
             val elemTy = ctx.lowTypeOf(arr.elem)
             // 已证明在界(for-in 结构性标记 / 定长常量下标)时跳过检查直接定址。
             val proven = expr.boundsProven || constIndexProven(arr, expr.index)
-            val arrObj = builder.temp(objPtr)
-            callRt(arrObj, "rt_slot_obj", listOf(recv.value, ctx.zeroI32))
+            val arrObj = slotObjRead(recv.value, 0)
             if (ctx.isObjElem(arr.elem)) {
                 val loaded = builder.temp(objPtr)
                 if (proven) {
@@ -653,9 +650,7 @@ internal const val MUT_BOX_TYPE_ID: Int = 6
 /** mut[T] 盒单槽读:槽 0。obj 元素是借用(不拥有)。 */
 internal fun CoreToLow.FunctionLowering.boxSlotRead(box: LowValue, elem: SemaType): LV {
     if (ctx.isObjSema(elem)) {
-        val t = builder.temp(objPtr)
-        callRt(t, "rt_slot_obj", listOf(box, ctx.zeroI32))
-        return LV(t, false)
+        return LV(slotObjRead(box, 0), false)
     }
     val fieldTy = if (elem == SemaType.Bool) LowI32 else ctx.lowTypeOf(elem)
     // 盒单槽(BLOB record payload+0)内联定址。
@@ -725,14 +720,14 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
         if (ctx.isVoidType(expr.type)) return LV(LowUnitValue, false)
         error("CoreToLow: 未知绑定 ${expr.name}")
     }
-    // 栈化绑定(P1a,Stackify 标记):槽即对象本体([i128 伪头, 原布局] 的
-    // alloca),直接返回槽地址——不 load;owned=false,所有 rc 路径天然 no-op。
+    // 栈化绑定(P1a,Stackify 标记):槽即对象本体(无头布局的 alloca),
+    // 直接返回槽地址——不 load;owned=false,所有 rc 路径天然 no-op。
     // 唯一逃逸位(F1b,escapeBox 标记):装箱成 rt 对象(字段拷贝;Val 不可变
     // 保证栈原值与副本不分叉),消费方按 Obj 接管。
     if (expr.slotId != null && expr.slotId in stackSlots) {
         val slot = slots.getValue(expr.bindingSlot())
         if (expr.escapeBox) return LV(boxStackSlot(slot, expr.type), true)
-        return LV(slot, false)
+        return LV(markHeaderless(slot), false)
     }
     val type = ctx.lowTypeOf(expr.type)
     // pin 块内（Check 把 pinned 绑定的引用类型改写为 [T]），名字即绑定槽地址，不加载。
@@ -746,6 +741,7 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     }
     val result = builder.temp(type)
     builder.emit(LowLoad(result, slot, type))
+    if (expr.slotId != null && expr.slotId in headerlessBindings) markHeaderless(result)
     if (expr.move) {
         // 末次使用：源槽清空，引用随之转移。
         builder.emit(LowStore(slot, LowConstNull(type)))
@@ -823,10 +819,8 @@ internal fun CoreToLow.FunctionLowering.structEq(
         val isObjField = fSema != null && isObj(fSema)
         val slot = slots[i]
         val one: LowValue = if (isObjField) {
-            val ls = builder.temp(objPtr)
-            callRt(ls, "rt_slot_obj", listOf(l, LowConstInt(slot.unit.toLong(), LowI32)))
-            val rs = builder.temp(objPtr)
-            callRt(rs, "rt_slot_obj", listOf(r, LowConstInt(slot.unit.toLong(), LowI32)))
+            val ls = slotObjRead(l, slot.unit)
+            val rs = slotObjRead(r, slot.unit)
             val eq = builder.temp(LowI32)
             // 深比较:字段可能是 string(BLOB memcmp)/对象数组(逐槽递归)/
             // MIXED struct/variant(按掩码递归)/闭包(身份)——rt_deep_eq 统一分派。
@@ -841,10 +835,10 @@ internal fun CoreToLow.FunctionLowering.structEq(
                 fSema != null -> ctx.lowTypeOf(fSema)
                 else -> LowI32
             }
-            val la = objFieldSlot(l, slot.offset)
+            val la = fieldAddr(l, structName, slot)
             val ls = builder.temp(fieldTy)
             builder.emit(LowLoad(ls, la, fieldTy, align = slot.align))
-            val ra = objFieldSlot(r, slot.offset)
+            val ra = fieldAddr(r, structName, slot)
             val rs = builder.temp(fieldTy)
             builder.emit(LowLoad(rs, ra, fieldTy, align = slot.align))
             val b = builder.temp(LowI1)
@@ -1103,7 +1097,7 @@ internal fun CoreToLow.FunctionLowering.lowerFlatCall(fnName: String, expr: Core
             decl.fields.forEachIndexed { fi, f ->
                 val ty = ctx.lowTypeOf(f.sema ?: SemaType.Unit)
                 val fv = builder.temp(ty)
-                builder.emit(LowLoad(fv, objFieldSlot(v.value, fieldSlots[fi].offset), ty, align = fieldSlots[fi].align))
+                builder.emit(LowLoad(fv, fieldAddr(v.value, structSema.name, fieldSlots[fi]), ty, align = fieldSlots[fi].align))
                 argValues += fv
             }
             // 堆实参(borrow 读字段)的 owned 临时归还;栈名 owned=false 无动作。
@@ -1152,9 +1146,9 @@ internal fun CoreToLow.FunctionLowering.lowerIndirectCall(expr: CoreCallExpr): L
     val closure = lowerExpr(expr.callee)
     val argVs = expr.args.map { lowerExpr(it) }
     val fnT = builder.temp(LowType.Ptr(null))
-    callRt(fnT, "rt_closure_fn", listOf(closure.value))
+    callRt(fnT, if (isHeaderless(closure.value)) "rt_closure_fn_raw" else "rt_closure_fn", listOf(closure.value))
     val envT = builder.temp(LowType.Ptr(null))
-    callRt(envT, "rt_closure_env", listOf(closure.value))
+    callRt(envT, if (isHeaderless(closure.value)) "rt_closure_env_raw" else "rt_closure_env", listOf(closure.value))
     val retTy = ctx.lowTypeOf(fnSema.ret).takeUnless { it == LowI32 && fnSema.ret == SemaType.Unit }
     val result = retTy?.let { builder.temp(it) }
     builder.emit(
@@ -1213,6 +1207,22 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
             }
         }
     }
+    // 无头版本分派：实参中哪些无头类型位拿到了无头句柄（栈槽/raw 参数），
+    // 就匹配对应参数子集的 f$raw 版本（该子集换成 opaque 指针）；无则走原版。
+    val rawVersions = ctx.rawFuns[fnName]
+    val headerlessArgs = argValues.indices.filterTo(linkedSetOf()) { i ->
+        ctx.isHeaderlessSema(args.getOrNull(i)?.type) && isHeaderless(argValues[i])
+    }
+    val rawVersion = if (headerlessArgs.isEmpty()) null else
+        rawVersions?.firstOrNull { it.indices.toSet() == headerlessArgs }
+    if (headerlessArgs.isNotEmpty() && rawVersion == null) {
+        error(
+            "CoreToLow: 调用 $fnName 的无头实参 $headerlessArgs 缺少匹配的无头版本" +
+                "（已有版本:${rawVersions?.map { it.indices }}）"
+        )
+    }
+    val callSig = if (rawVersion != null) ctx.rawSigs.getValue(rawVersion.name) else sig
+    val calleeName = rawVersion?.name ?: fnName
     val result = sig.ret?.let { builder.temp(it) }
     // ffi 视图参数(&[T, n]/&[T, N]/*[T, n]):ABI 是瘦指针——实参是胖视图
     // (动态界/view 物化产物)时取地址分量;静态界实参已是瘦指针直通。
@@ -1253,7 +1263,7 @@ internal fun CoreToLow.FunctionLowering.lowerNamedCall(
     builder.emit(
         LowCall(
             result = result,
-            callee = LowFuncRef(fnName, LowType.Func(sig.params.map { it.type }, sig.ret, sig.isVariadic)),
+            callee = LowFuncRef(calleeName, LowType.Func(callSig.params.map { it.type }, callSig.ret, callSig.isVariadic)),
             args = expanded,
             resultOwned = ctx.funByName[fnName]?.retType?.let { isObj(it) } ?: true,
         ),

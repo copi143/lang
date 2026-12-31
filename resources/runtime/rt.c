@@ -363,6 +363,50 @@ Obj *rt_cow_slot(Obj *o, int32_t i) {
     return rt_slot_obj(o, i);
 }
 
+/* ---- 无头版本：栈化/无头布局对象的槽访问 ----
+   栈对象没有 Obj 头，MIXED 也不带 8 字节掩码头——base 直接指向槽栅格
+   （槽 i 在 base + i*8）。语义与带对象头版本逐条对应，只是省掉
+   o->payload 的头偏移与 flags 判定；被无头函数版本（f$raw）与栈槽
+   字段读写调用。 */
+Obj *rt_slot_obj_raw(void *base, int32_t i) {
+    if (!base) die("null raw obj");
+    Obj *v;
+    memcpy(&v, (char *)base + (size_t)i * 8, sizeof(Obj *));
+    return v;
+}
+
+void rt_set_slot_obj_raw(void *base, int32_t i, Obj *v) {
+    if (!base) die("null raw obj");
+    Obj *old;
+    memcpy(&old, (char *)base + (size_t)i * 8, sizeof(Obj *));
+    rt_retain(v);
+    memcpy((char *)base + (size_t)i * 8, &v, sizeof(Obj *));
+    rt_release(old);
+}
+
+Obj *rt_cow_slot_raw(void *base, int32_t i) {
+    if (!base) die("null raw obj");
+    Obj *cur = rt_slot_obj_raw(base, i);
+    if (!cur) die("cow null slot");
+    if (cur->rc == 1) return cur;
+    Obj *n = rt_clone(cur);
+    rt_set_slot_obj_raw(base, i, n);
+    rt_release(n);
+    return rt_slot_obj_raw(base, i);
+}
+
+void (*rt_closure_fn_raw(void *o))(void) {
+    if (!o) die("null closure");
+    Closure *c = (Closure *)o;
+    return c->fn;
+}
+
+void *rt_closure_env_raw(void *o) {
+    if (!o) die("null closure");
+    Closure *c = (Closure *)o;
+    return c->env;
+}
+
 /* record 形式分配：payload_size 为字节数（布局由编译器计算——C 风格自然对齐，
  * 任意宽度标量字段；record 形式变体的 tag/payload 仍为 i32 槽，由调用方按 4 字节计）。 */
 Obj *rt_new_record(int32_t type_id, int32_t payload_size) {

@@ -41,7 +41,9 @@
 共享可变状态用身份类型。其用例由身份类型与 `inout` 写回覆盖，别名互斥不变量随之整体蒸发。
 
 标量按值复制；struct 和 variant 的 val/var 复制语义不依赖 flat/boxed 表示。
-身份类型恒 boxed；flat 是后端布局选择，不豁免源码的类型规则。值类型不提供
+身份类型的可观察语义要求别名共享同一对象；后端默认以 boxed 引用计数对象实现，
+非逃逸且无逃逸使用的局部 identity struct 可由优化栈化（无对象头/伪头的栈布局，别名共享
+同一栈槽；传给函数时调用被调的 `f$raw` 无头版本，语义不变）。flat 是后端布局选择，不豁免源码的类型规则。值类型不提供
 身份比较（`same` 仅身份类型）；相等比较按类型的内容语义定义。
 
 ## 身份类型
@@ -62,8 +64,10 @@ val n = mut(1)                    // mut[T]:内建身份盒（单槽）
   （读字段、`same` 判同一都是纯操作）；
 - **参数边界**：身份类型只收 `val` 参数（共享）；`var`/`inout` 参数拒绝
   （局部副本/事务性回滚对共享对象不成立）、`mut` 参数拒绝（恒共享无需别名）；
-- **表示**：恒 boxed 引用计数对象；值 struct 含身份字段时，外层值拷贝浅拷
-  引用（身份对象照常共享）；
+- **表示**：逃逸或可观察身份的对象为 boxed 引用计数对象；不逃逸的局部 identity
+  struct 可由优化栈化（无头栈槽、别名共享栈槽、`same` 仍按地址判同一；传给函数走
+  被调的 `f$raw` 无头版本，运行时槽访问走 `rt_*_raw`，语义不变）。值 struct
+  含身份字段时，外层值拷贝浅拷引用（身份对象照常共享）；
 - **顶层 `val` 拒绝**：编译期常量域装不下运行时堆对象。
 
 ### mut[T] 盒
@@ -1153,8 +1157,8 @@ rt.c 的 C 永驻层收缩为对象模型账本（alloc/rc/COW/构造原语/deep
 `Monomorphize` 展开泛型模板并解析契约身份分派，
 `RecastOptimize` 应用构建期已证明的内建等价规则，`CheckedArithmetic` 为 `@checked` 函数插入运行时检查、消除可证的检查，并对证出为假的检查报错，
 `FfiPermissionCheck` 用别名事实检查 ffi 调用点的 `@notAlias` 实参，`FieldWriteFusion` 把盒内值元素续写融合为单字段写，
-`EscapeAnalysis` 判定值 struct 构造点是否逃逸（不逃逸的小对象写入 `CoreProgram.stackPlaced`），`Stackify` 做栈化决策（不逃逸的纯标量聚合，以及经逃逸分析判为不逃逸小对象的带对象字段 struct，打 `stackSlot` 标记；JVM 系统属性 `lang.opt.stackify=false` 可关；
-逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），
+`EscapeAnalysis` 判定值 struct 构造点是否逃逸（不逃逸的小对象写入 `CoreProgram.stackPlaced`），`Stackify` 做栈化决策（不逃逸的纯标量聚合、带对象字段 struct 与非逃逸 identity struct，打 `stackSlot` 标记，栈槽一律无对象头/伪头；JVM 系统属性 `lang.opt.stackify=false` 可关；
+逃逸白名单由 CoreVerifier 契约验证，栈化开关两态的差分锁定行为等价），`StackifyLambda` 判定栈闭包，`Versionize` 生成 flat/const/trusted 与 `f$raw` 无头版本计划（identity/fun 无头参数按实际无头实参子集分派），`SlotResolve` 给每个值绑定发函数内唯一的绑定身份（slotId）并把名字使用点解析到绑定——全管线的分析表与发射槽表都按身份键而非名字键（影子绑定同名不同槽，按名字键会混用内外层）；`CoreOwnership` 在 Core 上统一执行末次使用、失败回滚与唯一性分析（三投影共享宿主状态，解析复用 SlotResolve 的身份），
 `CoreVerifier` 按阶段契约验证内部不变量，LLVM 后端只消费 Low（经 `CoreToLow -> LowCheck -> LowToLlvm`；
 栈化执行与字段访问的布局透明化内联都在 CoreToLow）。
 Core 在下降前仍保留 `for`、`if` 表达式、`match`、`or` / `fail` 和 lambda 等高层节点；

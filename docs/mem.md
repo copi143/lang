@@ -78,7 +78,7 @@ flat 版本化的实现见 `src/core/passes/Stackify.kt` 与
 内容不允许上堆。**
 
 - 参数可借堆上对象（borrow 语义，读字段合法）；
-- 函数内新产生的一切在栈上：本地构造栈化（`Stackify`；带对象字段的 struct 经 `EscapeAnalysis` 判为不逃逸的小对象时同样栈化，对象字段在帧尾释放）、构造即传参
+- 函数内新产生的一切在栈上：本地构造栈化（`Stackify`；带对象字段的 struct 与 identity struct 经 `EscapeAnalysis` 判为不逃逸的小对象时同样栈化，无对象头/伪头，对象字段在帧尾释放；传给函数时调用被调的 `f$raw` 无头版本）、构造即传参
   走 flat 分派；
 - `var`/`inout` 对象参数的入口克隆/COW 分配是堆分配——点名拒绝。
 
@@ -96,19 +96,21 @@ L_n 函数调用任何函数 g 时，**g 必须存在满足 L_n 约束的版本*
 ### 验证
 
 分配可达性分析（递归、带 visited）：栈化构造✓、字符串字面量✓
-（静态 Obj 零分配）、flat 分派✓（递归验证被调体内）、escapeBox 装箱
-被 flat 消解✓、**栈化 lambda**✓（F1c——本帧 callee 位调用或实参传给
-CALL 位被调的 lambda 走栈闭包，创建零堆）；未栈化构造、数组/Map 字面
-量、分配类内建（array/str/concat/push 等）、**逃逸 lambda**（白名单外
-的堆闭包）、未标注被调的普通调用、`var`/`inout` 对象参数——全部✗点名。
+（静态 Obj 零分配）、flat 分派✓（递归验证被调体内）、无头分派✓（递归验证
+被调的 `f$raw` 版本体内）、escapeBox 装箱被 flat 消解✓、**栈化 lambda**✓
+（F1c——本帧 callee 位调用或实参传给有对应无头 fun 参数位/无头转发链的
+lambda 走栈闭包，创建零堆）；未栈化构造、数组/Map 字面量、分配类内建
+（array/str/concat/push 等）、**逃逸 lambda**（白名单外的堆闭包）、未标注
+被调的普通调用、`var`/`inout` 对象参数——全部✗点名。
 
 lambda 栈化的判定（`StackifyLambda` pass，CallGraph 之后）与使用白名单
-（本帧 callee 位 / CALL 位实参 / 纯丢弃 / 转名）见
-`src/core/passes/StackifyLambda.kt`；栈闭包 `[i128 伪头, fn, env, drop]`
-与堆闭包同布局——间接调用零改动，v1 边界：全标量捕获（不含 `Result`——它带
-载荷引用，需要 drop 函数）、无非局部退出。栈上的 env 是与堆闭包同一布局的
-8 字节槽栅格；块的 `fn / env / drop` 字段紧随 16 字节伪头、按指针宽度排列
-（32 位目标上是 +16 / +20 / +24，块共 28 字节）。
+（本帧 callee 位 / 无头 fun 参数位实参 / 纯丢弃 / 转名 / 转发给另一个无头
+fun 参数位）见 `src/core/passes/StackifyLambda.kt`；栈闭包是**无头**布局
+`[fn, env, drop]`（无 Obj 头/伪头，按指针宽度排列，32 位目标上偏移 0/4/8、
+块共 12 字节），本帧间接调用走 `rt_closure_fn_raw`/`rt_closure_env_raw`，
+传给函数时走被调的 `f$raw` 无头版本；v1 边界：全标量捕获（不含 `Result`——
+它带载荷引用，需要 drop 函数）、无非局部退出。栈上的 env 是与堆闭包同一布局的
+8 字节槽栅格。
 
 ## 5. L3：`@mem("region")`——函数域替代栈（部分实现）
 

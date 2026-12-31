@@ -29,8 +29,8 @@ class RtSigsTest {
      *  定义由主模块 IR 生成;skipSimpleRuntime 时由 .lm 段提供同职责定义)。 */
     private val irGenerated = setOf("rt_print_str")
 
-    /** rt.c 有定义但返回形态超出签名解析正则(函数指针返回):rt_closure_fn。 */
-    private val complexCReturn = setOf("rt_closure_fn")
+    /** rt.c 有定义但返回形态超出签名解析正则(函数指针返回):rt_closure_fn 族。 */
+    private val complexCReturn = setOf("rt_closure_fn", "rt_closure_fn_raw")
 
     /** rt.c 有定义但无 callRt(rtSigs)调用,各走旁路:
      *  - rt.c 内部自用:rt_alloc/rt_free_obj/rt_map_clone/rt_len/rt_new_str(子串/拼接内部构造)

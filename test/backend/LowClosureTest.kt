@@ -39,7 +39,7 @@ class LowClosureTest {
             lambda.blocks.single().instructions.any { it is LowEnvLoad },
             "lambda 体内应经 EnvLoad 读取捕获",
         )
-        // 创建点：本帧调用的 lambda 走栈闭包（F1c）——[i128 伪头, fn, env,
+        // 创建点：本帧调用的 lambda 走无头栈闭包（F1c）——[fn, env,
         // drop] 的 alloca + 字段直存，零 LowClosureCreate（堆闭包零分配）；
         // 标量捕获不需要 drop。
         val main = fns.single { it.name == "main" }
@@ -91,8 +91,8 @@ class LowClosureTest {
         )
         val main = fns.single { it.name == "main" }
         val cs = calls(main)
-        assertTrue("rt_closure_fn" in cs)
-        assertTrue("rt_closure_env" in cs)
+        assertTrue("rt_closure_fn_raw" in cs)
+        assertTrue("rt_closure_env_raw" in cs)
         assertTrue(
             main.blocks.flatMap { it.instructions }.any { it is LowCallIndirect },
             "函数值调用应经 LowCallIndirect",

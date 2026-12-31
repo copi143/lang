@@ -29,13 +29,51 @@ internal const val OBJ_HEADER_BYTES: Int = 16
  *  元素缩放;opaque 在 byteIndexed 下按 i8 字节寻址,且 opaque 临时不进入
  *  LowCheck 的退出点引用账目),结果配类型化 load/store。 */
 internal fun CoreToLow.FunctionLowering.objFieldSlot(obj: LowValue, byteOffset: Int): LowValue {
+    // 无头对象（栈槽/f$raw 参数）：偏移从对象基址 0 起；堆对象仍加 16 字节 Obj 头。
+    val base = if (isHeaderless(obj)) 0 else OBJ_HEADER_BYTES
     val opaque = builder.temp(LowType.Ptr(null))
     builder.emit(LowCast(opaque, obj, LowType.Ptr(null), LowCastKind.BitCast))
     val p = builder.temp(LowType.Ptr(null))
     builder.emit(
-        LowGep(p, opaque, listOf(LowConstInt((OBJ_HEADER_BYTES + byteOffset).toLong(), LowI32)), byteIndexed = true)
+        LowGep(p, opaque, listOf(LowConstInt((base + byteOffset).toLong(), LowI32)), byteIndexed = true)
     )
     return p
+}
+
+/** struct 字段地址：按对象是否无头选择堆 payload 偏移或栈布局偏移
+ *  （MIXED 栈布局没有 8 字节掩码头，字段整体前移 8）。 */
+internal fun CoreToLow.FunctionLowering.fieldAddr(obj: LowValue, structName: String, slot: FieldSlot): LowValue =
+    objFieldSlot(obj, if (isHeaderless(obj)) ctx.stackFieldOffset(structName, slot) else slot.offset)
+
+/** 对象槽读：无头对象走 rt_slot_obj_raw（裸槽栅格，无掩码头）。 */
+internal fun CoreToLow.FunctionLowering.slotObjRead(obj: LowValue, unit: Int): LowValue {
+    val t = builder.temp(objPtr)
+    if (isHeaderless(obj)) {
+        callRt(t, "rt_slot_obj_raw", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
+    } else {
+        callRt(t, "rt_slot_obj", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
+    }
+    return t
+}
+
+/** 对象槽写：无头对象走 rt_set_slot_obj_raw（retain 新值 / release 旧值）。 */
+internal fun CoreToLow.FunctionLowering.slotObjSet(obj: LowValue, unit: Int, v: LowValue) {
+    if (isHeaderless(obj)) {
+        callRt(null, "rt_set_slot_obj_raw", listOf(obj, LowConstInt(unit.toLong(), LowI32), v))
+    } else {
+        callRt(null, "rt_set_slot_obj", listOf(obj, LowConstInt(unit.toLong(), LowI32), v))
+    }
+}
+
+/** 对象槽 COW：无头对象走 rt_cow_slot_raw。 */
+internal fun CoreToLow.FunctionLowering.slotCow(obj: LowValue, unit: Int): LowValue {
+    val t = builder.temp(objPtr)
+    if (isHeaderless(obj)) {
+        callRt(t, "rt_cow_slot_raw", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
+    } else {
+        callRt(t, "rt_cow_slot", listOf(obj, LowConstInt(unit.toLong(), LowI32)))
+    }
+    return t
 }
 
 /** MIXED 槽地址（payload+8 头起，8B 栅格；tag 在槽 0）。 */

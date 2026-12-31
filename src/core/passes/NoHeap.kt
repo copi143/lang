@@ -911,6 +911,12 @@ private class RegionEscapeCheck(
         if (!visited.add(fn.name)) return
         val at = if (fn.memLocal) "@mem(\"local\"):契约函数 ${fn.name} 内" else "@mem(\"local\"):被调 ${fn.name} 内"
 
+        // 本函数内可作为无头实参的名字：栈化名 + f$raw 参数（及 Val 别名）。
+        val rawAnalysis = IdentityRawAnalysis(program)
+        val rawHeaderlessNames = mutableSetOf<String>().apply { addAll(stackNamesOf(fn)) }
+        val ownRawIdxs = program.rawFuns[fn.name]?.flatMap { it.indices }?.distinct().orEmpty()
+        if (ownRawIdxs.isNotEmpty()) rawHeaderlessNames.addAll(rawAnalysis.headerlessNames(fn, ownRawIdxs))
+
         // 本函数内被 flat 分派消解的装箱名(flatCallee 调用的栈化名实参)。
         val resolvedBoxes = mutableSetOf<String>()
         object : CoreWalk() {
@@ -996,10 +1002,24 @@ private class RegionEscapeCheck(
                         when {
                             sym is FunSymbol -> {
                                 val target = program.functions.firstOrNull { it.name == sym.name }
+                                val rawVersions = program.rawFuns[sym.name]
+                                val rawHeaderlessMask = rawVersions?.flatMap { it.indices }?.distinct()
+                                    ?.filter { idx ->
+                                        expr.args.getOrNull(idx)?.let {
+                                            it is CoreNameExpr && it.name in rawHeaderlessNames &&
+                                                rawAnalysis.isHeaderlessType(it.type)
+                                        } == true
+                                    }?.toSet().orEmpty()
+                                val rawCall = rawVersions != null && rawHeaderlessMask.isNotEmpty() &&
+                                    rawVersions.any { it.indices.toSet() == rawHeaderlessMask }
                                 when {
                                     expr.flatCallee && sym.name in flatFuns ->
                                         // flat 分派:递归验证被调体内。
                                         target?.let { verifyNoHeap(it, flatFuns, visited, fail) }
+
+                                    rawCall && target != null ->
+                                        // 无头分派:递归验证无头版本体内。
+                                        verifyNoHeap(target, flatFuns, visited, fail)
 
                                     target != null && target.memLocal ->
                                         // 被调同契约:递归验证。

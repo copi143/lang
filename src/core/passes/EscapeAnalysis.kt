@@ -1,6 +1,8 @@
 package lumos.core.passes
 
 import lumos.ast.BindKind
+import lumos.ast.BuiltinSymbol
+import lumos.ast.FunSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.CoreArrayLit
 import lumos.ast.core.CoreAssignStmt
@@ -44,7 +46,13 @@ import lumos.shared.diag.Span
  * 且按源码位置记结果——它只是栈化的必要条件;决定代码生成是否安全的依据是 Stackify
  * 的使用白名单与 CoreVerifier 的契约检查(不在白名单里的使用形态一律按逃逸处理)。
  */
-internal class EscapeAnalysis(private val program: CoreProgram) {
+internal class EscapeAnalysis(
+    private val program: CoreProgram,
+    /** 无头版本化开关（lang.opt.constver=false 时整个 Versionize 关闭，
+     *  传给被调的 identity 对象必须按逃逸处理，不能依赖不存在的 $raw 版本）。 */
+    allowRawVersions: Boolean = true,
+) {
+    private val rawInfo: IdentityRawAnalysis? = if (allowRawVersions) IdentityRawAnalysis(program) else null
     /** 小对象阈值(字节):<= 阈值判「小对象栈上」,> 阈值判「大对象堆上」。 */
     private val SMALL_OBJECT_BYTES = 64
     private val nonEscaping = HashSet<Span>()
@@ -154,7 +162,21 @@ internal class EscapeAnalysis(private val program: CoreProgram) {
                     is CoreMutNewExpr -> contains.walkExpr(expr.value)
                     is CoreArrayLit -> expr.elements.forEach { contains.walkExpr(it) }
                     is CoreMapLit -> expr.entries.forEach { (k, v) -> contains.walkExpr(k); contains.walkExpr(v) }
-                    is CoreCallExpr -> expr.args.forEach { contains.walkExpr(it) }
+                    is CoreCallExpr -> {
+                        val callee = expr.callee as? CoreNameExpr
+                        // same 是身份句柄的纯读借用（不存储/不返回），不算逃逸。
+                        if (callee?.name == "same" && callee.symbol is BuiltinSymbol) {
+                            // 不进入 contains：身份比较只读句柄。
+                        } else {
+                            val rawName = (callee?.symbol as? FunSymbol)?.name
+                            expr.args.forEachIndexed { i, arg ->
+                                // 传给有无头版本的被调：无头借出不转移所有权、不逃逸。
+                                val borrowedRaw = rawName != null && rawInfo?.isIdentityRawParam(rawName, i) == true &&
+                                    arg is CoreNameExpr && arg.name in names
+                                if (!borrowedRaw) contains.walkExpr(arg)
+                            }
+                        }
+                    }
                     is CoreDispatchCall -> expr.args.forEach { contains.walkExpr(it) }
                     is CoreResultExpr -> expr.args.forEach { contains.walkExpr(it) }
                     is CoreNewExpr -> expr.fields.forEach { (_, v) -> contains.walkExpr(v) }

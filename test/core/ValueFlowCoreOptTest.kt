@@ -59,11 +59,11 @@ class ValueFlowCoreOptTest : LumosTest() {
             }
         """
         val pBody = fnBody(src, "sumPoint")
-        assertTrue("alloca { i128, i32, i32 }" in pBody, "未写入的 var struct 应降级为 Val 并栈化:\n$pBody")
+        assertTrue("alloca { i32, i32 }" in pBody, "未写入的 var struct 应降级为 Val 并栈化:\n$pBody")
         assertFalse("rt_new_record" in pBody, "栈化后不应再调用 rt_new_record:\n$pBody")
 
         val lamBody = fnBody(src, "applyUnwrittenVarLambda")
-        assertTrue("alloca { i128, ptr, ptr, ptr }" in lamBody, "未写入的 var lambda 应降级为 Val 并走栈闭包:\n$lamBody")
+        assertTrue("alloca { ptr, ptr, ptr }" in lamBody, "未写入的 var lambda 应降级为 Val 并走栈闭包:\n$lamBody")
         assertFalse("rt_new_closure" in lamBody, "栈闭包不应再调用 rt_new_closure:\n$lamBody")
 
         val sumBody = fnBody(src, "sumWithUnwrittenLenVar")

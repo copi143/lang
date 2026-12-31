@@ -69,7 +69,7 @@ internal fun CoreToLow.FunctionLowering.lowerStmt(stmt: CoreStmt) {
 
 /** 绑定语句:求值后按 owned/借用接管引用,槽存值;对象/Result 登记 releasing。 */
 internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
-    // 栈化绑定(P1a):Stackify pass 标记(决策在 Core 层)——alloca 伪头槽直存,
+    // 栈化绑定(P1a):Stackify pass 标记(决策在 Core 层)——无头 alloca 槽直存,
     // 无 malloc/rc 账目;槽即对象本体(lowerName 直接返回槽地址)。
     if (stmt.stackSlot) {
         lowerStackBind(stmt)
@@ -79,6 +79,14 @@ internal fun CoreToLow.FunctionLowering.lowerBindStmt(stmt: CoreBindStmt) {
     val v = lowerExpr(stmt.value)
     if (!ctx.isVoidType(stmt.value.type)) {
         val sema = stmt.value.type
+        // 无头对象指针的 Val 转名：指针值直存，不接管/retain（它没有 rc 头）。
+        if (isHeaderless(v.value)) {
+            val slot = builder.alloca(ctx.lowTypeOf(sema), stmt.name)
+            defineSlot(stmt.slotId!!, slot)
+            headerlessBindings += stmt.slotId!!
+            builder.emit(LowStore(slot, v.value))
+            return
+        }
         if (sema is SemaType.FfiStruct) {
             // ffi struct 值语义:槽存指针;借用源复制到新 alloca,owned 构造直接接管指针。
             val ptrTy = ctx.lowTypeOf(sema)
@@ -214,8 +222,7 @@ private fun CoreToLow.FunctionLowering.assignIndex(t: CoreIndexLValue, stmt: Cor
         val arr = recvTy.elem
         val recv = lowerLValueValue(t.receiver)
         val idx = lowerExpr(t.index).value
-        val arrObj = builder.temp(objPtr)
-        callRt(arrObj, "rt_slot_obj", listOf(recv, ctx.zeroI32))
+        val arrObj = slotObjRead(recv, 0)
         val v = lowerExpr(stmt.value)
         // 已证明在界(结构性标记 / 定长常量下标)时跳过检查直接定址(P1)。
         val proven = t.boundsProven || constIndexProven(arr, t.index)
@@ -322,18 +329,15 @@ private fun CoreToLow.FunctionLowering.assignField(t: CoreFieldLValue, stmt: Cor
     }
     if (isObj(fieldSema)) {
         val v = lowerExpr(stmt.value)
-        callRt(
-            null, "rt_set_slot_obj",
-            listOf(obj, LowConstInt(slot.unit.toLong(), LowI32), v.value),
-        )
+        slotObjSet(obj, slot.unit, v.value)
         // set_slot_obj 内部 retain 即接管；owned 临时归还多余一份。
         if (v.owned) release(v.value, ctx.lowTypeOf(fieldSema))
     } else {
         var v = lowerExpr(stmt.value).value
         // bool 字段按 i32 槽存储,与构造路径对称(pointee 为 i32)。
         if (fieldSema == SemaType.Bool) v = widenBoolToI32(v)
-        // 布局透明化:字段地址 = Obj 头 + 编译期 offset(替代 rt_field_slot)。
-        val addr = objFieldSlot(obj, slot.offset)
+        // 布局透明化:按对象是否有头选择字段地址。
+        val addr = fieldAddr(obj, structName, slot)
         builder.emit(LowStore(addr, v, align = slot.align))
     }
 }
@@ -347,7 +351,7 @@ private fun CoreToLow.FunctionLowering.assignDeref(t: CoreDerefLValue, stmt: Cor
         val elem = recvTy.elem
         if (ctx.isObjSema(elem)) {
             val v = lowerExpr(stmt.value)
-            callRt(null, "rt_set_slot_obj", listOf(box, ctx.zeroI32, v.value))
+            slotObjSet(box, 0, v.value)
             if (v.owned) release(v.value, ctx.lowTypeOf(elem))
         } else {
             var v = lowerExpr(stmt.value).value

@@ -169,6 +169,7 @@ class LowCheck(private val module: LowModule) {
     /** 返回指针但不产出新引用的运行时函数（借用语义；ffi 函数同理）。 */
     private val borrowPtrRt: Set<String> = setOf(
         "rt_slot_obj", "rt_cow_slot", "rt_field_slot", "rt_closure_fn", "rt_closure_env", "rt_array_slot",
+        "rt_slot_obj_raw", "rt_cow_slot_raw", "rt_closure_fn_raw", "rt_closure_env_raw",
         "rt_obj_array_get", "rt_map_get", "rt_ptr_slot",
     )
 

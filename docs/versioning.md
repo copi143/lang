@@ -1,11 +1,11 @@
 # 函数版本化与上下文敏感 ABI
 
-**当前状态：部分实现。** flat 版本、常量版本与边界可信版本已实现（`Versionize` 决策 +
-`CoreToLow` 执行，契约由 `CoreVerifier` 验证）；uniq 并轨与代价模型驱动
-的版本预算调度未实施。**unique 版本家族（第四类，未实施）**：`inout`
+**当前状态：部分实现。** flat 版本、无头版本（`f$raw`）、常量版本与边界可信版本已实现
+（`Versionize` 决策 + `CoreToLow` 执行，契约由 `CoreVerifier` 验证）；uniq 并轨与代价模型驱动
+的版本预算调度未实施。**unique 版本家族（未实施）**：`inout`
 形参的写在被调内按值域语义发 `rt_cow`——调用方唯一时 rt 内部直通
 （仅不透明调用开销），共享时是语义必需物；彻底消除需要把调用点的唯一性
-证明传进被调（unique 版本 + 实参引用转移），与 flat/const/trusted 并列
+证明传进被调（unique 版本 + 实参引用转移），与 flat/raw/const/trusted 并列
 的候选（`test/regression/RcDumbCodeTest.kt` 锁现状语义：局部唯一写已跳过、共享写
 保留、var 穿写行为正确）。`@mem` 契约对版本化的约束（L1 强制 flat、L2 约束
 驱动 flat）见 [mem.md](mem.md)；栈化（版本的实参侧前提）见
@@ -41,14 +41,37 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 - `@mem("stack")`（L1）：签名强制 flat 是唯一 ABI 形态，多聚合参数全拆，
   所有调用点（任意实参形态）分派（见 mem.md §3）。
 
-## 3. 边界可信版本（已实现）
+## 3. 无头版本（f$raw，已实现）
+
+栈化的 identity struct 与 fun 闭包没有对象头；把它们借给用户函数时，被调必须有
+不需要对象头的版本——**参数是裸 payload/闭包指针，体内字段偏移从 0 起，槽访问与
+闭包拆解走 `rt_slot_obj_raw`/`rt_set_slot_obj_raw`/`rt_cow_slot_raw`/
+`rt_closure_fn_raw`/`rt_closure_env_raw`**。
+
+- 候选（纯读安全集，`IdentityRawAnalysis`）：identity struct 参数允许字段读/写、
+  `same`、纯丢弃、`Val` 转名、转发给另一个无头候选的对应参数；fun 参数允许
+  当前帧同步间接调用（callee 位）、纯丢弃、`Val` 转名、转发给另一个无头候选
+  的 fun 参数位；禁止返回/存储/捕获/`var`/其它使用。函数内可同时有多个无头
+  参数位；不安全参数位逐轮从不动点剔除，其调用点随之按逃逸处理；
+- 决策（`Versionize.decideRaw`）：从各函数内传给安全无头参数位的栈化名种子
+  出发，沿已选 `f$raw` 版本的 raw 参数（含 `Val` 别名）传播；按调用点实际出现
+  的无头实参集合生成版本（同一函数的不同无头参数子集各一个版本），普通堆对象
+  调用不产生版本、仍走原版；
+- 执行（`CoreToLow`）：`CoreProgram.rawFuns` 记录函数名 → `RawVersion` 列表；
+  每个版本的 raw 参数签名换成 opaque 指针，`runRaw` 把对应绑定标成无头；体内
+  字段访问、MIXED 槽读写/COW、闭包拆解与调用点分派全部按无头通道下降；
+- 分派：`lowerNamedCall` 根据实参中哪些无头类型位确实拿到无头句柄，匹配
+  `indices` 完全相同的 `f$raw` 版本；无头实参集合与任何版本不匹配是编译期错误
+  （判定与执行必须同源）。
+
+## 4. 边界可信版本（已实现）
 
 调用方长度事实的被调免检查版本：实参是 `array(k)` 构造且被调该
 （数组）参数位的**下标全部可证 < k** 时，生成 `f$trusted` 版本——
 消除跨函数的冗余边界检查（调用方知道长度、被调却每次带检查）。
 
 - 候选（决策侧，纯读）：被调有数组参数位；调用方**长度事实流**
-  （`LenFlow`，结构化的前向数据流——见 §3.1）把实参名追
+  （`LenFlow`，结构化的前向数据流——见 §4.1）把实参名追
  到 `array(k)` 构造（bind/assign/转名链；不可证 → 无事实）；
   **在函数体副本上**跑 `BoundsProve.proveWith`（带入 `参数名 → k`
   的长度事实——常量下标、UpToConst 循环由此可证），该参数全部下标
@@ -61,7 +84,7 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
   重言式；不可证（如 `xs[5]` 配 `array(2)`）不生成版本，运行期
   检查照常 trap——安全边界由“全部可证”判据守住。
 
-与 flat/常量版本同属“一函数一套版本机制”，三者互斥（v1 不叠加）。
+与 flat/无头/常量版本同属“一函数一套版本机制”，四者互斥（v1 不叠加）。
 
 另一条进入判定的前提来自 `@checked` 函数的 `@requires` 前置条件：
 `Versionize.requiresRanges` 在注入了版本化长度事实（数组参数 → 调用方实参的 `k`）
@@ -77,7 +100,7 @@ struct 参数按字段拆标量传递——**装箱点变分派点**。
 牵连 NL 连线（`nlInfo`/`lambdaForward` 均按 frameId 索引），v1 排除（与
 flat 的“函数体无 lambda”同纪律）。
 
-### 3.1 长度事实流：合流不误证（流安全）
+### 4.1 长度事实流：合流不误证（流安全）
 
 顺序遍历快照会误证（早期实现的真实漏洞，全部以"免检越界"收尾，
 `test/regression/TrustedFlowSafetyTest.kt` 锁定）：分支合流点保留**后遍历分支**
@@ -100,7 +123,7 @@ inout 重绑后事实未失效（实测 `rebind(xs)` 传播到调用方）。
 不可证 = 不生成 = 安全；收益侧只损失少见形态（交集保留事实仍覆盖
 直码、循环不变构造与两分支同长）。
 
-## 4. 常量版本（已实现）
+## 5. 常量版本（已实现）
 
 调用点实参是标量字面量（`CallFacts.ArgForm.CONST`）→ 按值生成
 `f$const<k>` 版本——**实参位从 ABI 中删除，常量固化进被调 prologue**。
@@ -117,14 +140,14 @@ inout 重绑后事实未失效（实测 `rebind(xs)` 传播到调用方）。
 - 递归边：版本体内的自调用照常匹配版本（实参恒为常量时整条递归链
   走版本；否则走原版）。
 
-## 5. 版本预算（F4 代价模型第一块）
+## 6. 版本预算（F4 代价模型第一块）
 
 每函数的常量版本数有硬上限（`CONST_VERSION_BUDGET = 2`）：同参数位
 值种类超限截断，超出预算的调用点走原版。这是版本爆炸的防线，也是
 F4 代价模型的第一块——后续把硬上限换成热度驱动的调度（调用点计数、
 循环深度加权）时，预算语义保持"截断保序"不变。
 
-## 6. 契约与验证
+## 7. 契约与验证
 
 `CoreVerifier` 对版本标记执行单一事实源断言（判定器纯读，标记是判定
 集的落地副本）：
@@ -136,12 +159,13 @@ F4 代价模型的第一块——后续把硬上限换成热度驱动的调度�
 | `trustedCallee` 标记不在判定集内 | `core-trusted-callee-local` | 边界可信调用点不在 Versionize 判定集内（实参非 array(k) 或下标不可证） |
 
 差分测试（开关两态行为一致）锁定等价性：栈化用
-`lang.opt.stackify=false`（`test/regression/StackifyDiffTest.kt`），常量版本用
-`lang.opt.constver=false`（关整个 Versionize——flat/常量/可信三家族，
+`lang.opt.stackify=false`（`test/regression/StackifyDiffTest.kt`），常量/无头/可信
+版本用 `lang.opt.constver=false`（关整个 Versionize——flat/无头/常量/可信四家族，
 `test/core/ConstVersionTest.kt`、`test/regression/TrustedVersionTest.kt` 与
-`test/regression/TrustedFlowSafetyTest.kt` 的差分组）。
+`test/regression/TrustedFlowSafetyTest.kt` 的差分组；关闭时栈化也不依赖无头版本，
+identity/闭包传参按逃逸处理）。
 
-## 7. 未选择方案
+## 8. 未选择方案
 
 1. **常量参数保留在版本签名中**（传值但被调忽略）：拒绝了——ABI
    不收缩，传参成本照付，版本只剩体内折叠收益；删除参数位才是

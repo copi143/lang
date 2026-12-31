@@ -1,6 +1,8 @@
 package lumos.core.passes
 
 import lumos.ast.BinOp
+import lumos.ast.BuiltinSymbol
+import lumos.ast.FunSymbol
 import lumos.ast.BindKind
 import lumos.ast.NamedType
 import lumos.ast.SemaType
@@ -26,11 +28,20 @@ import lumos.shared.identitySet
  *   小对象阈值（[CoreProgram.stackPlaced],EscapeAnalysis 填充）——这是逃逸分析结果
  *   进入代码生成的通道;对象字段的所有权由帧尾逐字段释放接管
  *   （LowerStackify.lowerStackMixedRecord）,不支持单逃逸装箱;
+ * - identity struct：仅当逃逸分析证明不逃逸且不超过小对象阈值时栈化（同 MIXED
+ *   门槛），且只允许全本地使用（字段读写、`same`、纯丢弃、Val 转名）；不做
+ *   单逃逸装箱——身份语义要求别名共享同一对象，逃出帧必须走堆对象。
  * - 使用白名单见 [LocalUseRules]——判定与 CoreVerifier 的契约检查共享它。
  */
-class Stackify(private val program: CoreProgram) {
+class Stackify(
+    private val program: CoreProgram,
+    /** 无头版本化开关（lang.opt.constver=false 时 Versionize 整体关闭，
+     *  identity 对象传参不能按无头借出放行）。 */
+    allowRawVersions: Boolean = true,
+) {
+    private val rawInfo: IdentityRawAnalysis? = if (allowRawVersions) IdentityRawAnalysis(program) else null
 
-    /** identity struct 名(真引用语义,别名穿透走 rt 世界,不栈化)。 */
+    /** identity struct 名(真引用语义;非逃逸小对象可栈化,逃逸仍走 rt 堆对象)。 */
     private val identityStructs: Set<String> =
         program.decls.filterIsInstance<StructDecl>().filter { it.identity }.mapTo(mutableSetOf()) { it.name }
 
@@ -83,16 +94,22 @@ class Stackify(private val program: CoreProgram) {
                     }
                 }
                 val kind = localUseKind(bind.value)
-                val usage = LocalUseRules.analyze(fn.body, names, kind)
+                val usage = LocalUseRules.analyze(fn.body, names, kind, rawInfo)
                 // v0 代价模型:全本地栈化;或唯一逃逸点为值拷贝语义(struct/
                 // variant,非 Addr/Ptr 改写位——mut 的别名语义不装箱)时,
                 // 栈化 + 逃点装箱(Val 不可变保证栈原值与装箱副本不分叉)。
                 // MIXED 记录不做单逃逸装箱(装箱要复制对象字段并逐个 retain)。
-                val stackable = usage.allLocal || (
+                // identity struct 不做单逃逸装箱:身份别名必须共享同一对象,
+                // 逃出帧的构造保留堆对象。
+                val stackable = if (kind == LocalUseKind.IDENTITY_STRUCT) {
+                    usage.allLocal
+                } else {
+                    usage.allLocal || (
                         usage.escapes.size == 1 && kind != LocalUseKind.MUT_BOX &&
                                 kind != LocalUseKind.MIXED_STRUCT &&
                                 usage.escapes.single().let { it.type !is SemaType.Addr && it.type !is SemaType.Ptr }
                         )
+                }
                 if (stackable) {
                     marked.add(bind)
                     usage.escapes.forEach { escapePoints.add(it) }
@@ -161,8 +178,9 @@ class Stackify(private val program: CoreProgram) {
         return aliases
     }
 
-    /** 候选构造形态:全标量字段的非 identity struct、带对象字段的小对象 struct(逃逸分析证明不逃逸)、
-     *  record 形态变体构造(含无载荷引用)、或标量元素的 mut[T] 盒构造(单别名下盒是多余的可变单元)。 */
+    /** 候选构造形态:全标量字段的 struct、带对象字段的小对象 struct(逃逸分析证明不逃逸)、
+     *  record 形态变体构造(含无载荷引用)、或标量元素的 mut[T] 盒构造(单别名下盒是多余的可变单元)。
+     *  identity struct 两类 struct 路径都要求先被逃逸分析判为不逃逸的小对象。 */
     private fun isStackableCtor(value: CoreExpr): Boolean = when (value) {
         is CoreNewExpr -> isScalarStructCtor(value) || isMixedStructCtor(value)
 
@@ -192,24 +210,27 @@ class Stackify(private val program: CoreProgram) {
     private fun structDeclOf(value: CoreNewExpr): StructDecl? =
         program.decls.filterIsInstance<StructDecl>().firstOrNull { it.name == value.typeName }
 
-    /** 全标量字段的非 identity struct(BLOB record)。 */
-    private fun isScalarStructCtor(value: CoreNewExpr): Boolean =
-        value.type !is SemaType.FfiStruct && value.typeName !in identityStructs &&
-                (structDeclOf(value)?.fields?.all { f ->
-                    val s = f.sema ?: SemaType.Unit
-                    !s.isObjType && s !is SemaType.FfiStruct
-                } ?: false)
+    /** 全标量字段的 struct(BLOB record)；identity struct 须先经逃逸分析判为不逃逸小对象。 */
+    private fun isScalarStructCtor(value: CoreNewExpr): Boolean {
+        if (value.type is SemaType.FfiStruct) return false
+        if (value.typeName in identityStructs && value.span !in program.stackPlaced) return false
+        return structDeclOf(value)?.fields?.all { f ->
+            val s = f.sema ?: SemaType.Unit
+            !s.isObjType && s !is SemaType.FfiStruct
+        } ?: false
+    }
 
     /**
-     * 带对象字段的非 identity struct(MIXED 记录),同时满足才是候选:
+     * 带对象字段的 struct(MIXED 记录),同时满足才是候选:
      * - 逃逸分析证明不逃逸且不超过小对象阈值([CoreProgram.stackPlaced])——
      *   逃逸分析按源码位置记结果,泛型实例化共享位置时只会少栈化,不会多栈化;
-     * - 非 identity struct(真引用语义不栈化);
+     * - identity struct 也走此路径,但白名单更严(只允许全本地使用);
      * - 其余字段都是普通标量(与全标量路径同一口径;内联 ffi struct 等不走此路径)。
-     * 安全性由使用白名单([LocalUseKind.MIXED_STRUCT])保证,逃逸分析是额外的必要条件。
+     * 安全性由使用白名单([LocalUseKind.MIXED_STRUCT]/[LocalUseKind.IDENTITY_STRUCT])
+     * 保证,逃逸分析是额外的必要条件。
      */
     private fun isMixedStructCtor(value: CoreNewExpr): Boolean {
-        if (value.type is SemaType.FfiStruct || value.typeName in identityStructs) return false
+        if (value.type is SemaType.FfiStruct) return false
         if (value.span !in program.stackPlaced) return false
         val decl = structDeclOf(value) ?: return false
         var hasObj = false
@@ -226,7 +247,12 @@ class Stackify(private val program: CoreProgram) {
 
     /** 候选的使用白名单形态。 */
     private fun localUseKind(value: CoreExpr): LocalUseKind = when (value) {
-        is CoreNewExpr -> if (hasObjFields(value)) LocalUseKind.MIXED_STRUCT else LocalUseKind.STRUCT
+        is CoreNewExpr -> when {
+            value.typeName in identityStructs -> LocalUseKind.IDENTITY_STRUCT
+            hasObjFields(value) -> LocalUseKind.MIXED_STRUCT
+            else -> LocalUseKind.STRUCT
+        }
+
         is CoreMutNewExpr -> LocalUseKind.MUT_BOX
         else -> LocalUseKind.VARIANT
     }
@@ -240,22 +266,33 @@ class Stackify(private val program: CoreProgram) {
  * - STRUCT：字段读、struct 的 ==/!=（字段比较纯读）；
  * - MIXED_STRUCT：只有字段读、纯丢弃与 Val 转名——带对象字段的 ==/!= 走 rt 深比较,
  *   需要真实的对象头与 rc 账目,不在列;
+ * - IDENTITY_STRUCT：字段读、字段写（含嵌套字段/数组元素写）、`same(a,b)`、
+ *   纯丢弃与 Val 转名——身份句柄的本地别名共享同一栈槽,写入对别名可见;
  * - VARIANT：tag/payload 读、match scrutinee（== 走 rt 深比较,不在列）；
  * - MUT_BOX：`x[]` 读（DerefExpr）与 `x[] = v` 写（DerefLValue）——单别名
  *   的可变单元,身份语义在单别名下退化,盒可消除。
  * 共通：纯丢弃、Val 转名。
  */
-internal enum class LocalUseKind { STRUCT, MIXED_STRUCT, VARIANT, MUT_BOX }
+internal enum class LocalUseKind { STRUCT, MIXED_STRUCT, IDENTITY_STRUCT, VARIANT, MUT_BOX }
 
 internal object LocalUseRules {
 
     /** 使用分析结果:是否全本地 + 逃逸点清单(白名单外/非豁免的名字到达点)。 */
     data class Usage(val allLocal: Boolean, val escapes: List<CoreNameExpr>)
 
-    fun usesAllLocal(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Boolean =
-        analyze(body, names, kind).allLocal
+    fun usesAllLocal(
+        body: CoreBlock,
+        names: Set<String>,
+        kind: LocalUseKind,
+        rawInfo: IdentityRawAnalysis? = null,
+    ): Boolean = analyze(body, names, kind, rawInfo).allLocal
 
-    fun analyze(body: CoreBlock, names: Set<String>, kind: LocalUseKind): Usage {
+    fun analyze(
+        body: CoreBlock,
+        names: Set<String>,
+        kind: LocalUseKind,
+        rawInfo: IdentityRawAnalysis? = null,
+    ): Usage {
         val uses = java.util.IdentityHashMap<CoreNameExpr, Boolean>()
         object : CoreWalk() {
             override fun walkExpr(expr: CoreExpr) {
@@ -297,10 +334,31 @@ internal object LocalUseRules {
                         }
                     }
 
-                    is CoreFieldExpr -> if (kind == LocalUseKind.STRUCT || kind == LocalUseKind.MIXED_STRUCT) {
+                    is CoreFieldExpr -> if (kind == LocalUseKind.STRUCT ||
+                        kind == LocalUseKind.MIXED_STRUCT || kind == LocalUseKind.IDENTITY_STRUCT
+                    ) {
                         exempt(expr.receiver)
                         super.walkExpr(expr)
                     } else {
+                        super.walkExpr(expr)
+                    }
+
+                    is CoreCallExpr -> {
+                        val callee = expr.callee as? CoreNameExpr
+                        if (kind == LocalUseKind.IDENTITY_STRUCT && callee?.name == "same" &&
+                            callee.symbol is BuiltinSymbol
+                        ) {
+                            expr.args.forEach { exempt(it) }
+                        } else if (kind == LocalUseKind.IDENTITY_STRUCT && rawInfo != null) {
+                            val rawName = (callee?.symbol as? FunSymbol)?.name
+                            if (rawName != null) {
+                                expr.args.forEachIndexed { i, arg ->
+                                    if (arg is CoreNameExpr && arg.name in names &&
+                                        rawInfo.isIdentityRawParam(rawName, i)
+                                    ) exempt(arg)
+                                }
+                            }
+                        }
                         super.walkExpr(expr)
                     }
 

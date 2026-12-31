@@ -161,12 +161,12 @@ class CorePipeline(
         // stackPlaced(栈上 alloca,免 rc),大对象仍堆上连续空间。值对象编译器决定
         // 最紧凑结构,身份对象逃逸才统一堆对象结构。
         CorePassStep("EscapeAnalysis", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
-            EscapeAnalysis(p).lower()
+            EscapeAnalysis(p, allowRawVersions = !noConstVersion).lower()
         },
         CorePassStep("Stackify", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 栈化决策(P1a):标记型 pass 不改结构;-Xno-stackify 可跳过
             // (差分测试的对照开关)。逃逸白名单的契约检查在 CoreVerifier。
-            if (!noStackify) Stackify(p).lower() else p
+            if (!noStackify) Stackify(p, allowRawVersions = !noConstVersion).lower() else p
         },
         CorePassStep("CallGraph", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // F2 IPO 基建:调用事实(调用点实参形态+参数使用归类)——纯分析,
@@ -175,9 +175,9 @@ class CorePipeline(
         },
         CorePassStep("StackifyLambda", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // F1c lambda 栈化判定(标记型):构造即传给 CALL 位被调的 lambda
-            // 置 stackSlot(栈闭包 [i128,fn,env,drop],与堆闭包同布局——
-            // 间接调用零改动);-Xno-stackify 时跳过(差分对照)。
-            if (!noStackify) StackifyLambda(p).lower() else p
+            // 置 stackSlot(无头栈闭包 [fn,env,drop]);传给函数时走被调的
+            // f$raw 无头版本;-Xno-stackify 时跳过(差分对照)。
+            if (!noStackify) StackifyLambda(p, allowRawVersions = !noConstVersion).lower() else p
         },
         CorePassStep("Versionize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // F3 版本化决策(flat 版本计划 + 调用点绑定);-Xno-stackify 时

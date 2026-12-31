@@ -237,19 +237,34 @@ upper/lower/trim、chr/codepoint/is_ascii、str），否则 def 内调用以
 记为栈上候选并写入 `CoreProgram.stackPlaced`，更大的记为堆上。
 
 **逃逸分析结果的消费**：`stackPlaced` 由 `Stackify` 读取，是带对象字段的值 struct（MIXED 记录）
-进入栈化候选的必要条件。决定能否栈化的依据是 `Stackify` 的使用白名单：MIXED 记录只允许
-字段读、纯丢弃与 `Val` 转名；`==`/`!=` 走 rt 深比较，需要真实的对象头，按逃逸处理。
-执行在 `LowerStackify.lowerStackMixedRecord`：槽是入口块的 `alloca`（`[i128 伪头, payload]`，
-payload 头写对象槽掩码），登记为不透明句柄，字段读写与堆记录同布局、同寻址。对象字段的
-所有权与堆记录逐条对应——借用的字段值 retain 一份由记录接管，owned 的字段值直接转移；
-释放时机与堆记录被 release 的时机相同，即记录所属的词法帧的每条出口路径（块尾、`break`、
-`continue`、`return`、`fail`）上逐字段 `rt_release` 一次，记录本体不释放。全标量字段的
-struct 沿用原有路径；`var` 绑定、identity struct、超过阈值的记录与任何逃逸形态都生成
-rt 对象。档 A 的其余部分（逃逸处物化、按使用点拆装字段）未实施。
+与 identity struct 进入栈化候选的必要条件。决定能否栈化的依据是 `Stackify` 的使用白名单：
+MIXED 记录只允许字段读、纯丢弃与 `Val` 转名；`==`/`!=` 走 rt 深比较，需要真实的对象头，
+按逃逸处理。**所有栈化形态都没有对象头（也没有伪头）**：槽是入口块的 `alloca`，纯标量
+struct 为 `[字段]`，MIXED 记录为 `[字段]`（无 16B Obj 头、无 8B 掩码头，字段偏移整体前移 8），
+variant 为 `[tag, payload...]`，消除后的 `mut[T]` 盒为 `[T]`，栈闭包为 `[fn, env, drop]`，
+flat 版本参数槽同样是 `[字段]`；槽即对象本体，字段地址从槽基址 0 起按无头布局计算。
+MIXED 记录登记为不透明句柄，对象字段读/写/COW 走无头运行时版本
+`rt_slot_obj_raw`/`rt_set_slot_obj_raw`/`rt_cow_slot_raw`；对象字段的所有权与堆记录逐条对应——
+借用的字段值 retain 一份由记录接管，owned 的字段值直接转移；释放时机与堆记录被 release 的
+时机相同，即记录所属的词法帧的每条出口路径（块尾、`break`、`continue`、`return`、`fail`）上
+逐字段 `rt_release` 一次，记录本体不释放。
+
+非逃逸且不超过小对象阈值的 identity struct 也可栈化（只允许字段读写、`same`、纯丢弃、
+`Val` 转名与传给有无头版本的被调，不做单逃逸装箱；别名共享同一无头栈槽）。**所有相关函数
+都会生成不需要对象头的版本**：`IdentityRawAnalysis` 为 identity struct 参数与 fun 闭包参数
+计算无头安全集（字段读写/`same`/丢弃/Val 转名/转发给另一个无头候选；fun 参数另允许帧内
+同步间接调用），`Versionize` 按调用点实际出现的无头实参集合为被调生成对应的 `f$raw` 版本
+（同一函数多个无头参数子集各一个版本），`CoreToLow` 把 raw 参数按裸指针传入并在体内走
+无头字段偏移/无头闭包拆解（`rt_closure_fn_raw`/`rt_closure_env_raw`）；调用点只在实参确实是
+无头句柄时选择匹配的 `f$raw` 版本，普通堆对象调用仍走原版。`var` 绑定、逃逸的 identity
+struct、超过阈值的记录与任何逃逸形态仍生成带标准 Obj 头的 rt 堆对象。档 A 的其余部分
+（逃逸处物化、按使用点拆装字段）未实施。
 覆盖测试：`test/core/EscapeAnalysisTest.kt`（分析集合的判定）、
 `test/core/StackMixedRecordTest.kt`（判定与标记、每条出口路径的字段释放计数、开关两态、
-`@mem("local")`）、`test/regression/StackifyDiffTest.kt` 的 `mixed-record` 与
-`mixed-record-loop`。
+`@mem("local")`）、`test/core/StackIdentityTest.kt`（非逃逸 identity 无头栈槽、无头运行时、
+`f$raw` 版本与逃逸回堆）、`test/core/StackLambdaTest.kt`（栈闭包无头布局与无头转发链）、
+`test/regression/StackifyDiffTest.kt` 的 `mixed-record`、`mixed-record-loop`、
+`identity-local` 与 `identity-mixed-local`。
 
 **未选择方案**：
 
