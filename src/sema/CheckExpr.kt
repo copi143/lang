@@ -1464,7 +1464,165 @@ internal fun Check.binary(expr: BinaryExpr, expected: SemaType? = null): SemaTyp
                 l
             }
         }
+
+        BinOp.Select -> selectExpr(expr, l, r)
     }
+}
+
+/** 有序数据视图(当前载体:托管数组与同质匿名元组;ArrayView 等新类型后续接入)。 */
+private data class SelectViewInfo(val elem: SemaType, val size: Int?, val tupleName: String?)
+
+/** 有限域选择子的域基数:bool=2、tribool=3、已声明 variant/表 enum=成员数(按 tag 顺序)。 */
+private fun Check.selectDomainSize(t: SemaType): Int? = when (t) {
+    SemaType.Bool -> 2
+    SemaType.Tribool -> 3
+    is SemaType.Variant -> variantTypes[t.name]?.variants?.size ?: enumTables[t.name]?.rows?.size
+    else -> null
+}
+
+/** 元组选择子域:全 bool=2;全 bool/tribool 且含 tribool=3;同型 variant/enum=成员数。 */
+private fun Check.tupleSelectDomain(elems: List<SemaType>): Int? {
+    if (elems.isEmpty()) return null
+    if (elems.all { it == SemaType.Bool }) return 2
+    if (elems.any { it == SemaType.Tribool } && elems.all { it == SemaType.Bool || it == SemaType.Tribool }) return 3
+    val first = elems.firstOrNull()
+    if (first is SemaType.Variant && elems.all { it == first }) return selectDomainSize(first)
+    return null
+}
+
+private fun isSelectIndexType(t: SemaType): Boolean = t == SemaType.I32 || t == SemaType.USIZE
+
+/** 解析右侧有序数据视图:托管数组或同质匿名位置元组;异质/命名元组拒绝。 */
+private fun Check.selectView(expr: BinaryExpr, r: SemaType, what: String): SelectViewInfo? {
+    if (r is SemaType.Array && r.dynBound == null) return SelectViewInfo(r.elem, r.size, null)
+    if (r is SemaType.Struct) {
+        val fields = Tuples.fields(r.name)
+        if (fields != null) {
+            if (fields.any { it.label != null }) {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "$what 的右侧元组必须是匿名位置元组(得到 ${TypeDisplay.type(r)})",
+                )
+                return null
+            }
+            val elem = fields.firstOrNull()?.type
+            if (elem == null || fields.any { it.type != elem }) {
+                diagnostics.error(
+                    Category.Type, expr.span,
+                    "$what 的右侧同质元组要求所有元素类型一致(得到 ${TypeDisplay.type(r)})",
+                )
+                return null
+            }
+            return SelectViewInfo(elem, fields.size, r.name)
+        }
+    }
+    diagnostics.error(
+        Category.Type, expr.span,
+        "$what 的右侧必须是有序数据视图(数组或同质匿名元组;得到 ${TypeDisplay.type(r)})",
+    )
+    return null
+}
+
+private fun Check.finiteSelectView(expr: BinaryExpr, r: SemaType, domain: Int): SemaType? {
+    val view = selectView(expr, r, "有限域选择 ~>") ?: return null
+    // 裸数组字面量的类型是动态数组(长度运行期检查);字面量元素数已知,编译期即可拒绝错配。
+    val lit = unwrapGroup(expr.right) as? ArrayLit
+    val knownSize = view.size ?: lit?.elements?.size
+    if (knownSize != null && knownSize != domain) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "有限域选择的候选视图长度必须等于域基数 $domain(得到长度 $knownSize)",
+        )
+        return null
+    }
+    return view.elem
+}
+
+/** `~>` 选择/聚合运算符(左选择子/索引、右有序数据视图):
+ *  - 标量有限域选择:bool/tribool/variant/enum ~> 候选视图 → T(候选数须等于域基数);
+ *  - 元组有限域选择:N 元选择子元组 ~> 候选视图 → N 元组;
+ *  - 标量索引:i32/usize ~> 数据视图 → T;
+ *  - 元组 gather:N 元 i32/usize 索引元组 ~> 数据视图 → N 元组;
+ *  - 数组 gather:i32 索引数组 ~> 数组 → 结果数组(长度随索引数组)。 */
+internal fun Check.selectExpr(expr: BinaryExpr, l0: SemaType, r: SemaType): SemaType {
+    if (l0 == SemaType.Error || r == SemaType.Error) return SemaType.Error
+    var l = l0
+    if (l is SemaType.PseudoInt) {
+        val target = if (l.unsigned) SemaType.USIZE else SemaType.I32
+        materializeExpr(expr.left, target)
+        l = expr.left.type
+        if (l == SemaType.Error) return SemaType.Error
+    }
+    if (l is SemaType.PhaseInt) {
+        diagnostics.error(
+            Category.Type, expr.span,
+            "~> 的左侧不能是编译期整数 ${TypeDisplay.type(l)},请先 as i32/usize 物化",
+        )
+        return SemaType.Error
+    }
+    val lFields = (l as? SemaType.Struct)?.let { Tuples.fields(it.name) }
+    if (lFields != null) {
+        if (lFields.any { it.label != null }) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "~> 的左侧选择子/索引元组必须是匿名位置元组(得到 ${TypeDisplay.type(l)})",
+            )
+            return SemaType.Error
+        }
+        val lElems = lFields.map { it.type }
+        val domain = tupleSelectDomain(lElems)
+        if (domain != null) {
+            val elem = finiteSelectView(expr, r, domain) ?: return SemaType.Error
+            val name = tupleStruct(lElems.map { Tuples.TupleField(null, elem) }, expr.span)
+            return SemaType.Struct(name)
+        }
+        if (lElems.isNotEmpty() && lElems.all { isSelectIndexType(it) }) {
+            val elem = selectView(expr, r, "索引 ~>")?.elem ?: return SemaType.Error
+            val name = tupleStruct(lElems.map { Tuples.TupleField(null, elem) }, expr.span)
+            return SemaType.Struct(name)
+        }
+        diagnostics.error(
+            Category.Type, expr.span,
+            "~> 的左侧元组必须是同域选择子元组(bool/tribool/同型 variant)或 i32/usize 索引元组(得到 ${TypeDisplay.type(l)})",
+        )
+        return SemaType.Error
+    }
+    if (l is SemaType.Array) {
+        if (l.dynBound != null) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "~> 的左侧索引数组必须是托管数组(得到 ${TypeDisplay.type(l)})",
+            )
+            return SemaType.Error
+        }
+        if (l.elem != SemaType.I32) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "~> 的左侧索引数组元素必须是 i32(得到 ${TypeDisplay.type(l)})",
+            )
+            return SemaType.Error
+        }
+        if (r !is SemaType.Array || r.dynBound != null) {
+            diagnostics.error(
+                Category.Type, expr.span,
+                "~> 左侧为索引数组时,右侧必须是托管数组(得到 ${TypeDisplay.type(r)})",
+            )
+            return SemaType.Error
+        }
+        return SemaType.Array(r.elem, l.size)
+    }
+    val domain = selectDomainSize(l)
+    if (domain != null) {
+        return finiteSelectView(expr, r, domain) ?: SemaType.Error
+    }
+    if (isSelectIndexType(l)) {
+        return selectView(expr, r, "索引 ~>")?.elem ?: SemaType.Error
+    }
+    diagnostics.error(
+        Category.Type, expr.span,
+        "~> 的左侧必须是选择子(bool/tribool/variant/enum)、索引(i32/usize)或它们的元组/索引数组(得到 ${TypeDisplay.type(l)})",
+    )
+    return SemaType.Error
 }
 
 internal fun Check.newExpr(expr: NewExpr): SemaType {

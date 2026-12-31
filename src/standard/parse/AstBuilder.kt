@@ -803,6 +803,7 @@ class AstBuilder internal constructor(
         this.PIPE() != null -> BinOp.BitOr
         this.ANDAND() != null -> BinOp.BoolAnd
         this.OROR() != null -> BinOp.BoolOr
+        this.SELECT() != null -> BinOp.Select
         else -> throw IllegalStateException()
     }
 

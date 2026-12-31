@@ -74,6 +74,7 @@ enum class BinOp(val infixGroup: InfixGroup) {
     BitOr(InfixGroup.BitOr),
     BoolAnd(InfixGroup.BoolAnd),
     BoolOr(InfixGroup.BoolOr),
+    Select(InfixGroup.Select),
     ;
 
     val associativity get() = infixGroup.associativity
@@ -96,6 +97,7 @@ enum class InfixGroup (
     BitOr("", Associativity.Left, BitXor),
     BoolAnd("", Associativity.Left, BitOr),
     BoolOr("", Associativity.Left, BoolAnd),
+    Select("selection", Associativity.Left, BoolOr),
     ;
 
     // 暂时写法，之后修改为运算符注册表，以后要支持自定义运算符

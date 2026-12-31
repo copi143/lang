@@ -37,6 +37,7 @@ internal fun CoreToLow.FunctionLowering.lowerBuiltin(name: String, args: List<Co
         "concat" -> lowerConcat(args)
         "push" -> lowerPush(args)
         "slice" -> lowerSlice(args)
+        "gather" -> lowerGather(args)
         "parse" -> lowerParseBuiltin(args.single(), call)
         // lambda(f):恒等通道。正常路径在 Desugar 已透明展开(实参直通 Core),
         // 这里是兜底——闭包实参原值直通(所有权随 LV 传递)。
@@ -347,6 +348,25 @@ private fun CoreToLow.FunctionLowering.lowerSlice(args: List<CoreExpr>): LV {
         )
     }
     if (a.owned) release(a.value, objPtr)
+    return LV(r, true)
+}
+
+/** gather(索引 ~> 数据):数组索引选择,结果长度随索引数组,越界 trap;对象元素逐槽 retain。 */
+private fun CoreToLow.FunctionLowering.lowerGather(args: List<CoreExpr>): LV {
+    val idx = lowerExpr(args[0])
+    val data = lowerExpr(args[1])
+    val elem = (args[1].type as SemaType.Array).elem
+    val r = builder.temp(LowType.Ptr(ctx.lowTypeOf(elem)))
+    if (ctx.isObjElem(elem)) {
+        callRt(r, "rt_gather_obj_arrays", listOf(data.value, idx.value))
+    } else {
+        callRt(
+            r, "rt_gather_arrays",
+            listOf(data.value, idx.value, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32))
+        )
+    }
+    if (idx.owned) release(idx.value, objPtr)
+    if (data.owned) release(data.value, objPtr)
     return LV(r, true)
 }
 

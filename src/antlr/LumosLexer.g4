@@ -221,12 +221,19 @@ CC: '::'; // 全局
 SUPSET: ':>';
 SUBSET: '<:';
 
+// 向右箭头
 ARROW: '->';
 LARROW: '-->';
 DARROW: '->>';
-MATCHARROW: '=>';
+FATARROW: '=>';
 LFATARROW: '==>';
 DFATARROW: '=>>';
+
+ARROWL: '<-';
+LARROWL: '<--';
+DARROWL: '<<-';
+
+SPACESHIP: '<=>'; // 比较
 
 // 逻辑运算符
 ANDAND: '&&';
@@ -253,6 +260,9 @@ SHL: '<<';
 SHR: '>>';
 ROL: '<<~';
 ROR: '~>>';
+
+SELECT: '~>';
+LT_TILDE: '<~'; // 保留
 
 // 算术运算
 PLUS: '+';

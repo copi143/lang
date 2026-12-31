@@ -260,6 +260,7 @@ freeBinary: freeUnary (binOp freeUnary)*;
 // - `|`
 // - `&&`
 // - `||`
+// - `~>`
 binOp
     : STAR | SLASH | PERCENT
     | PLUS | MINUS
@@ -268,6 +269,7 @@ binOp
     | EQ | NE
     | AMP | CARET | PIPE
     | ANDAND | OROR
+    | SELECT
     ;
 headUnary: (EXCL | AMP | MINUS) headUnary | headPostfix;
 freeUnary: (EXCL | AMP | MINUS) freeUnary | freePostfix;
@@ -333,7 +335,7 @@ terminalExpr
 
 matchExpr: MATCH headExpr LBRACE (matchArm | nl)* RBRACE;
 // or 模式与可选守卫:A | B if cond => e。
-matchArm: pattern (PIPE pattern)* (IF freeExpr)? MATCHARROW freeExpr;
+matchArm: pattern (PIPE pattern)* (IF freeExpr)? FATARROW freeExpr;
 pattern
     : structPattern
     | tuplePattern

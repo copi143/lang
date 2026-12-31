@@ -1949,6 +1949,7 @@ class BodyGen(
             "concat" -> concat(args[0], args[1])
             "push" -> push(args[0], args[1])
             "slice" -> slice(args[0], args[1], args[2])
+            "gather" -> gather(args[0], args[1])
             "parse" -> {
                 expr(args[0])
                 callRt("parse", "(Ljava/lang/String;)$RES")
@@ -2093,6 +2094,25 @@ class BodyGen(
         convert(v.type, elem)
         Asm.arrayStore(mv, d.substring(1))
         Asm.load(mv, d, tr)
+    }
+
+    /** `索引 ~> 数组`：索引先求值、数据后求值；基本数组与对象数组分派到 Rt.gather*。 */
+    private fun gather(idx: CoreExpr, xs: CoreExpr) {
+        val id = types.desc(idx.type)
+        val d = types.desc(xs.type)
+        expr(idx)
+        val ti = tempStore(id)
+        expr(xs)
+        val tx = tempStore(d)
+        Asm.load(mv, d, tx)
+        Asm.load(mv, id, ti)
+        when (d) {
+            "[I" -> callRt("gatherInts", "([I[I)[I")
+            "[J" -> callRt("gatherLongs", "([J[I)[J")
+            "[F" -> callRt("gatherFloats", "([F[I)[F")
+            "[D" -> callRt("gatherDoubles", "([D[I)[D")
+            else -> callRt("gatherObjects", "($OBJ_ARRAY[I)$OBJ_ARRAY")
+        }
     }
 
     private fun slice(xs: CoreExpr, start: CoreExpr, len: CoreExpr) {

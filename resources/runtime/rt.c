@@ -650,6 +650,38 @@ Obj *rt_slice_obj_arrays(Obj *a, int32_t start, int32_t len) {
     return o;
 }
 
+/* gather(索引 ~> 数据):结果长度随索引数组,逐项按 i32 索引取值并做越界检查
+   (与 rt_array_slot 同:越界 trap);标量元素平铺拷贝,对象元素逐槽 retain。 */
+Obj *rt_gather_arrays(Obj *xs, Obj *idx, int32_t elem_size) {
+    if (!xs || !idx) die("null obj");
+    int32_t n = xs->payload_size / elem_size;
+    int32_t m = idx->payload_size / (int32_t)sizeof(int32_t);
+    Obj *o = rt_new_array(m, elem_size);
+    for (int32_t i = 0; i < m; i++) {
+        int32_t j;
+        memcpy(&j, idx->payload + (size_t)i * sizeof(int32_t), sizeof(int32_t));
+        if (j < 0 || j >= n) die("index out of bounds");
+        memcpy(o->payload + (size_t)i * (size_t)elem_size,
+               xs->payload + (size_t)j * (size_t)elem_size, (size_t)elem_size);
+    }
+    return o;
+}
+
+Obj *rt_gather_obj_arrays(Obj *xs, Obj *idx) {
+    if (!xs || !idx) die("null obj");
+    int32_t n = xs->payload_size / (int32_t)sizeof(Obj *);
+    int32_t m = idx->payload_size / (int32_t)sizeof(int32_t);
+    Obj *o = rt_new_obj_array(m);
+    Obj **fx = (Obj **)xs->payload;
+    for (int32_t i = 0; i < m; i++) {
+        int32_t j;
+        memcpy(&j, idx->payload + (size_t)i * sizeof(int32_t), sizeof(int32_t));
+        if (j < 0 || j >= n) die("index out of bounds");
+        rt_set_slot_obj(o, i, fx[j]);
+    }
+    return o;
+}
+
 /* 平铺字节相等（memcmp）；对任意标量元素数组成立。 */
 int32_t rt_array_eq(Obj *a, Obj *b) {
     if (!a || !b) return a == b;

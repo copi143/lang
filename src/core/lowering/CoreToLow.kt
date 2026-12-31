@@ -131,6 +131,8 @@ class CoreToLow(val arch: Arch = lumos.shared.target.Target.host().arch) {
         i32 rt_parse_i32_str(ptr, ptr(i32))
         ptr rt_slice_arrays(ptr, i32, i32, i32)
         ptr rt_slice_obj_arrays(ptr, i32, i32)
+        ptr rt_gather_arrays(ptr, ptr, i32)
+        ptr rt_gather_obj_arrays(ptr, ptr)
         i32 rt_obj_array_eq(ptr, ptr)
         ptr rt_obj_array_get(ptr, i32)
         void rt_obj_array_set(ptr, i32, ptr)

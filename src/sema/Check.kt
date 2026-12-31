@@ -2149,6 +2149,11 @@ class Check(
                 )
                 null
             }
+
+            BinOp.Select -> {
+                diagnostics.error(Category.Unimplemented, e.span, "$where 暂不支持选择/聚合运算符 ~>")
+                null
+            }
         }
     }
 

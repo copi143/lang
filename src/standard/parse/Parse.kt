@@ -471,6 +471,13 @@ object Parse {
         reported: MutableSet<Triple<Int, Int, String>>,
     ) {
         val message = when {
+            // 禁用连写:<- / <~ 不是运算符,提醒加空格或改用 ~>。
+            e.token.type == LumosLexer.ARROWL ->
+                "`<-` 不是运算符：比较 `<` 与负号 `-` 之间必须加空格（写作 `a < -b`）"
+
+            e.token.type == LumosLexer.LT_TILDE ->
+                "`<~` 不是运算符：选择/聚合运算符写作 `~>`（选择子/索引在左、数据在右）；`<` 与后续表达式之间请加空格或改写"
+
             // DSL 词是字面量位的表达式:出现在别的位置(顶层声明位、类型位……)时点名意图——
             // ANTLR 的原话会把整段正文倒进消息里。
             e.token.type == LumosLexer.DSTRING -> {

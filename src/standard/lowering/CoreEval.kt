@@ -758,6 +758,7 @@ class CoreEval(private val program: CoreProgram) {
             "max" to { e -> evalMinMax(e, "max") },
             "concat" to ::evalConcat,
             "slice" to ::evalSlice,
+            "gather" to ::evalGather,
             "substr" to ::evalSubstr,
             "codepoint" to ::evalCodepoint,
             "chr" to ::evalChr,
@@ -822,6 +823,20 @@ class CoreEval(private val program: CoreProgram) {
                 throw abort(span, "def 求值：slice 越界（start=$start, len=$len, 长度=${a.elems.size}）")
             }
             return CVal.A(a.elems.subList(start, start + len), a.elemType)
+        }
+
+        private fun evalGather(e: CoreCallExpr): CVal {
+            val span = e.span
+            val idx = evalExpr(e.args[0]) as? CVal.A ?: throw abort(span, "def 求值：gather 的索引不是数组")
+            val data = evalExpr(e.args[1]) as? CVal.A ?: throw abort(span, "def 求值：gather 的数据不是数组")
+            val out = idx.elems.map { iv ->
+                val bi = (iv as? CVal.I)?.v ?: throw abort(span, "def 求值：gather 的索引不是整数")
+                if (bi.signum() < 0 || bi >= BigInteger.valueOf(data.elems.size.toLong())) {
+                    throw abort(span, "def 求值：gather 越界（索引=$bi, 长度=${data.elems.size}）")
+                }
+                data.elems[bi.toInt()]
+            }
+            return CVal.A(out, data.elemType)
         }
 
         private fun evalSubstr(e: CoreCallExpr): CVal {
@@ -960,6 +975,7 @@ class CoreEval(private val program: CoreProgram) {
 
             BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> compare(e, l, r)
             BinOp.Rol, BinOp.Ror -> throw abort(e.span, "def 求值:循环移位的宽度语义未及")
+            BinOp.Select -> throw abort(e.span, "def 求值：选择/聚合运算符 ~> 未在 Desugar 下降")
 
             BinOp.BoolAnd, BinOp.BoolOr -> when {
                 l is CVal.T && r is CVal.T -> CVal.T(

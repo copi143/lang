@@ -135,6 +135,7 @@ internal fun Check.materializePhaseBlockValue(block: Block, target: SemaType.Pha
 
 /** 阶段整数二元运算；返回 null 表示与阶段类型无关，继续普通数值路径。 */
 internal fun Check.phaseBinary(expr: BinaryExpr, l0: SemaType, r0: SemaType): SemaType? {
+    if (expr.op == BinOp.Select) return null
     if (l0 !is SemaType.PhaseInt && r0 !is SemaType.PhaseInt) return null
     if (l0 == SemaType.Error || r0 == SemaType.Error) return SemaType.Error
     var l = l0

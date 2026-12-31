@@ -386,6 +386,10 @@ internal fun Check.assign(stmt: AssignStmt) {
     val compoundOp = stmt.op
     // 下标位防双求值:目标链上的下标表达式必须是纯的(无调用)。
     if (stmt.op != null) {
+        if (stmt.op == BinOp.Select) {
+            diagnostics.error(Category.Syntax, stmt.span, "选择/聚合运算符 ~> 不支持复合赋值")
+            return
+        }
         if (!compoundIndexesPure(stmt.target)) {
             diagnostics.error(
                 Category.Alias, stmt.span,

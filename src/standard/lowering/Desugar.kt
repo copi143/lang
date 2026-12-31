@@ -35,6 +35,56 @@ class Desugar(
 ) {
     private var nextFrameId = 0
     private var nextTriboolTemp = 0
+    private var nextSelectTemp = 0
+
+    /** 已声明 variant/表 enum 的有限域基数(成员/tag 顺序即选择映射顺序)。 */
+    private val selectDomainSizes: Map<String, Int> = buildMap {
+        for (d in program.decls) when (d) {
+            is VariantTypeDecl -> put(d.name, d.variants.size)
+            is EnumDecl -> put(d.name, d.rows.size)
+        }
+    }
+
+    private fun selectDomainSize(t: SemaType): Int? = when (t) {
+        SemaType.Bool -> 2
+        SemaType.Tribool -> 3
+        is SemaType.Variant -> selectDomainSizes[t.name]
+        else -> null
+    }
+
+    private fun tupleSelectDomain(elems: List<SemaType>): Int? {
+        if (elems.isEmpty()) return null
+        if (elems.all { it == SemaType.Bool }) return 2
+        if (elems.any { it == SemaType.Tribool } && elems.all { it == SemaType.Bool || it == SemaType.Tribool }) return 3
+        val first = elems.firstOrNull()
+        if (first is SemaType.Variant && elems.all { it == first }) return selectDomainSize(first)
+        return null
+    }
+
+    private data class SelectViewInfo(val elem: SemaType, val size: Int?, val tupleName: String?)
+
+    private fun selectViewInfo(r: SemaType): SelectViewInfo = when {
+        r is SemaType.Array && r.dynBound == null -> SelectViewInfo(r.elem, r.size, null)
+        r is SemaType.Struct -> {
+            val fields = lumos.sema.Tuples.fields(r.name)
+                ?: error("Desugar: ~> 的右侧不是数据视图(${TypeDisplay.type(r)})")
+            val elem = fields.firstOrNull()?.type
+                ?: error("Desugar: ~> 的右侧元组为空(${TypeDisplay.type(r)})")
+            if (fields.any { it.label != null || it.type != elem }) {
+                error("Desugar: ~> 的右侧元组必须是同质匿名位置元组(${TypeDisplay.type(r)})")
+            }
+            SelectViewInfo(elem, fields.size, r.name)
+        }
+        else -> error("Desugar: ~> 的右侧不是数据视图(${TypeDisplay.type(r)})")
+    }
+
+    private fun selectTemp(prefix: String): String = "<select-$prefix@${nextSelectTemp++}>"
+
+    private fun i32Const(v: Long, span: Span): CoreExpr =
+        CoreIntLit(BigInteger.valueOf(v), null, SemaType.I32, span)
+
+    private fun i32Block(v: Long, span: Span): CoreBlock =
+        CoreBlock(listOf(CoreExprStmt(i32Const(v, span), span)), span)
 
     private fun triboolLit(v: Tribool, span: Span): CoreExpr = CoreTriboolLit(v, SemaType.Tribool, span)
 
@@ -930,6 +980,217 @@ class Desugar(
         )
     }
 
+    /** 选择子 → 候选下标 i32:bool true→0/false→1;tribool true→0/false→1/unknown→2;variant/enum 按 tag。 */
+    private fun selectorIndexCore(sel: CoreExpr, selTy: SemaType, span: Span): CoreExpr = when (selTy) {
+        SemaType.Bool -> CoreIfExpr(
+            sel,
+            i32Block(0, span),
+            i32Block(1, span),
+            SemaType.I32,
+            span,
+        )
+
+        SemaType.Tribool -> CoreMatchExpr(
+            sel,
+            listOf(
+                CoreMatchArm(Pattern.TriboolLit(Tribool.True, span), i32Const(0, span), span),
+                CoreMatchArm(Pattern.TriboolLit(Tribool.False, span), i32Const(1, span), span),
+                CoreMatchArm(Pattern.TriboolLit(Tribool.Unknown, span), i32Const(2, span), span),
+            ),
+            SemaType.I32,
+            span,
+            exhaustive = true,
+        )
+
+        is SemaType.Variant -> if (sel.isAtomicAnf()) {
+            CoreTagExpr(sel, SemaType.I32, span)
+        } else {
+            // tag 读取要求接收者原子(ANF 契约):逐车道选择子来自元组字段读,先绑临时。
+            val tmp = selectTemp("tag")
+            val bind = CoreBindStmt(BindKind.Val, tmp, sel, span)
+            val tag = CoreTagExpr(coreRef(tmp, selTy, span), SemaType.I32, span)
+            CoreBlockExpr(CoreBlock(listOf(bind, CoreExprStmt(tag, span)), span), SemaType.I32, span)
+        }
+
+        else -> error("Desugar: ~> 选择子类型不支持 ${TypeDisplay.type(selTy)}")
+    }
+
+    /** 索引转 i32 下标:i32 直通;usize 超 i32 上限按越界 trap(与数组下标同语义)。 */
+    private fun indexToI32Core(idx: CoreExpr, idxTy: SemaType, span: Span): CoreExpr = when (idxTy) {
+        SemaType.I32 -> idx
+        SemaType.USIZE -> {
+            val tmp = selectTemp("idx")
+            val bind = CoreBindStmt(BindKind.Val, tmp, idx, span)
+            val tooBig = CoreBinaryExpr(
+                BinOp.Gt,
+                coreRef(tmp, SemaType.USIZE, span),
+                CoreIntLit(BigInteger.valueOf(Int.MAX_VALUE.toLong()), null, SemaType.USIZE, span),
+                SemaType.Bool,
+                span,
+            )
+            val trap = CoreMultiBranch(
+                listOf(
+                    CoreBranch(
+                        tooBig,
+                        CoreBlock(listOf(CoreExprStmt(CoreTrapExpr("index out of bounds", span), span)), span),
+                        span,
+                    ),
+                ),
+                null,
+                span,
+            )
+            val cast = CoreCastExpr(
+                coreRef(tmp, SemaType.USIZE, span),
+                ConversionKind.Canonicalizing,
+                false,
+                SemaType.I32,
+                span,
+            )
+            CoreBlockExpr(CoreBlock(listOf(bind, trap, CoreExprStmt(cast, span)), span), SemaType.I32, span)
+        }
+
+        else -> error("Desugar: ~> 索引类型不支持 ${TypeDisplay.type(idxTy)}")
+    }
+
+    /** 同质元组数据视图按动态下标取值:逐候选匹配常量字段,越界落 trap。 */
+    private fun tupleViewIndexCore(
+        view: () -> CoreExpr,
+        idx: CoreExpr,
+        elemTy: SemaType,
+        n: Int,
+        span: Span,
+    ): CoreExpr {
+        val arms = (0 until n).map { k ->
+            CoreMatchArm(
+                Pattern.Int(BigInteger.valueOf(k.toLong()), span),
+                CoreFieldExpr(view(), "v${k + 1}", elemTy, span),
+                span,
+            )
+        } + CoreMatchArm(Pattern.Wildcard(span), CoreTrapExpr("index out of bounds", span), span)
+        return CoreMatchExpr(idx, arms, elemTy, span, exhaustive = true)
+    }
+
+    /** 有限域选择要求动态候选数组长度等于域基数:运行期检查,不符 trap。 */
+    private fun selectLengthCheck(arrRef: CoreExpr, arrTy: SemaType, expected: Int, span: Span): CoreStmt {
+        val fnTy = SemaType.Fun(listOf(arrTy), SemaType.I32, Color.Fun)
+        val callee = CoreNameExpr("len", BuiltinSymbol("len", fnTy), fnTy, move = false, span = span)
+        val len = CoreCallExpr(callee, listOf(arrRef), SemaType.I32, span)
+        val mismatch = CoreBinaryExpr(BinOp.Ne, len, i32Const(expected.toLong(), span), SemaType.Bool, span)
+        return CoreMultiBranch(
+            listOf(
+                CoreBranch(
+                    mismatch,
+                    CoreBlock(listOf(CoreExprStmt(CoreTrapExpr("selection candidate length mismatch", span), span)), span),
+                    span,
+                ),
+            ),
+            null,
+            span,
+        )
+    }
+
+    /** 构造 `~>` 的元组结果:校验结果元数,逐车道装配。 */
+    private fun tupleLaneResult(
+        resultTy: SemaType,
+        expectedSize: Int,
+        what: String,
+        span: Span,
+        lane: (Int) -> Pair<String, CoreExpr>,
+    ): CoreExpr {
+        val resultName = (resultTy as? SemaType.Struct)?.name
+            ?: error("Desugar: ~> $what 的结果不是元组($resultTy)")
+        val resultElems = lumos.sema.Tuples.elements(resultName)
+            ?: error("Desugar: ~> $what 的结果元组 $resultName 未登记")
+        if (resultElems.size != expectedSize) {
+            error("Desugar: ~> $what 的结果元数 ${resultElems.size} 与左侧 $expectedSize 不一致")
+        }
+        return CoreNewExpr(resultName, resultElems.indices.map(lane), resultTy, span)
+    }
+
+    /** `~>` 选择/聚合下降(Check 已定型;左侧选择子/索引、右侧有序数据视图):
+     *  - 数组 gather(左侧索引数组)→ 合成 gather 内建调用(索引先求值、数据后求值,长度随索引);
+     *  - 有限域选择 → 选择子映射为候选下标,逐车道取候选(数组下标或同质元组字段);
+     *  - 索引 gather → 逐车道按索引取数据视图元素(数组下标或同质元组字段,越界 trap);
+     *  - 选择子与数据视图各求值一次;有限域动态数组长度=域基数在运行期检查。 */
+    private fun lowerSelect(
+        expr: BinaryExpr,
+        functionFrame: CoreFrame.Function,
+        lambdaFrame: CoreFrame.Lambda?,
+    ): CoreExpr {
+        val span = expr.span
+        val resultTy = expr.type
+        val leftTy = expr.left.type
+        val rightTy = expr.right.type
+        val leftCore = expr(expr.left, functionFrame, lambdaFrame)
+        val rightCore = expr(expr.right, functionFrame, lambdaFrame)
+
+        if (leftTy is SemaType.Array) {
+            val fnTy = SemaType.Fun(listOf(leftTy, rightTy), resultTy, Color.Fun)
+            val callee = CoreNameExpr(
+                "gather",
+                BuiltinSymbol("gather", fnTy),
+                fnTy,
+                move = false,
+                span = span,
+            )
+            return CoreCallExpr(callee, listOf(leftCore, rightCore), resultTy, span)
+        }
+
+        val pre = mutableListOf<CoreStmt>()
+        val leftTmp = selectTemp("l")
+        pre += CoreBindStmt(BindKind.Val, leftTmp, leftCore, span)
+        val rightTmp = selectTemp("r")
+        pre += CoreBindStmt(BindKind.Val, rightTmp, rightCore, span)
+        fun leftRef(): CoreExpr = coreRef(leftTmp, leftTy, span)
+        fun rightRef(): CoreExpr = coreRef(rightTmp, rightTy, span)
+
+        val leftFields = (leftTy as? SemaType.Struct)?.let { lumos.sema.Tuples.fields(it.name) }
+        if (leftFields != null && leftFields.any { it.label != null }) {
+            error("Desugar: ~> 的左侧选择子/索引元组必须是匿名位置元组(${TypeDisplay.type(leftTy)})")
+        }
+        val leftElems = leftFields?.map { it.type }
+        val view = selectViewInfo(rightTy)
+        val domain = if (leftElems != null) tupleSelectDomain(leftElems) else selectDomainSize(leftTy)
+        fun selectAt(idx: CoreExpr): CoreExpr =
+            if (view.tupleName != null) {
+                val tupleSize = view.size
+                    ?: error("Desugar: ~> 的元组数据视图缺少长度(${TypeDisplay.type(rightTy)})")
+                tupleViewIndexCore(::rightRef, idx, view.elem, tupleSize, span)
+            } else {
+                CoreIndexExpr(rightRef(), idx, view.elem, span)
+            }
+
+        val body: CoreExpr = if (domain != null) {
+            if (view.tupleName == null && view.size == null) {
+                pre += selectLengthCheck(rightRef(), rightTy, domain, span)
+            }
+            if (leftElems != null) {
+                tupleLaneResult(resultTy, leftElems.size, "有限域元组选择", span) { i ->
+                    val laneTy = leftElems[i]
+                    val sel = CoreFieldExpr(leftRef(), "v${i + 1}", laneTy, span)
+                    val idx = selectorIndexCore(sel, laneTy, span)
+                    "v${i + 1}" to selectAt(idx)
+                }
+            } else {
+                val idx = selectorIndexCore(leftRef(), leftTy, span)
+                selectAt(idx)
+            }
+        } else {
+            if (leftElems != null) {
+                tupleLaneResult(resultTy, leftElems.size, "索引 gather", span) { i ->
+                    val laneTy = leftElems[i]
+                    val rawIdx = CoreFieldExpr(leftRef(), "v${i + 1}", laneTy, span)
+                    val idx = indexToI32Core(rawIdx, laneTy, span)
+                    "v${i + 1}" to selectAt(idx)
+                }
+            } else {
+                val idx = indexToI32Core(leftRef(), leftTy, span)
+                selectAt(idx)
+            }
+        }
+        return CoreBlockExpr(CoreBlock(pre + CoreExprStmt(body, span), span), resultTy, span)
+    }
+
     private fun exprCore(
         expr: StandardExpr,
         functionFrame: CoreFrame.Function,
@@ -980,7 +1241,9 @@ class Desugar(
             span = expr.span,
         )
 
-        is BinaryExpr -> if (expr.type == SemaType.Tribool && (expr.op == BinOp.BoolAnd || expr.op == BinOp.BoolOr)) {
+        is BinaryExpr -> if (expr.op == BinOp.Select) {
+            lowerSelect(expr, functionFrame, lambdaFrame)
+        } else if (expr.type == SemaType.Tribool && (expr.op == BinOp.BoolAnd || expr.op == BinOp.BoolOr)) {
             lowerTriboolLogic(
                 expr.op,
                 expr(expr.left, functionFrame, lambdaFrame),

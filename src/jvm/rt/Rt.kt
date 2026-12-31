@@ -503,6 +503,42 @@ object Rt {
         if (start < 0 || n < 0 || start > len - n) trap("slice bounds")
     }
 
+    /** `索引 ~> 数组` 的逐元素选择：长度随索引数组，索引越界 trap（与 rt_gather_* 同）。 */
+    @JvmStatic
+    fun gatherInts(xs: IntArray, idx: IntArray): IntArray = IntArray(idx.size) { i ->
+        val j = idx[i]
+        if (j < 0 || j >= xs.size) trap("index out of bounds")
+        xs[j]
+    }
+
+    @JvmStatic
+    fun gatherLongs(xs: LongArray, idx: IntArray): LongArray = LongArray(idx.size) { i ->
+        val j = idx[i]
+        if (j < 0 || j >= xs.size) trap("index out of bounds")
+        xs[j]
+    }
+
+    @JvmStatic
+    fun gatherFloats(xs: FloatArray, idx: IntArray): FloatArray = FloatArray(idx.size) { i ->
+        val j = idx[i]
+        if (j < 0 || j >= xs.size) trap("index out of bounds")
+        xs[j]
+    }
+
+    @JvmStatic
+    fun gatherDoubles(xs: DoubleArray, idx: IntArray): DoubleArray = DoubleArray(idx.size) { i ->
+        val j = idx[i]
+        if (j < 0 || j >= xs.size) trap("index out of bounds")
+        xs[j]
+    }
+
+    @JvmStatic
+    fun gatherObjects(xs: Array<Any?>, idx: IntArray): Array<Any?> = Array(idx.size) { i ->
+        val j = idx[i]
+        if (j < 0 || j >= xs.size) trap("index out of bounds")
+        xs[j]
+    }
+
     // ---------- 其它内建 ----------
 
     /** `parse(s)`：严格 `[+-]?[0-9]+` 且落在 i32 域（与 rt_parse_i32_str 同）。 */

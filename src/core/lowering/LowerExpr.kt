@@ -766,6 +766,7 @@ internal fun CoreToLow.FunctionLowering.lowerBinary(expr: CoreBinaryExpr): LV = 
     BinOp.Eq, BinOp.Ne -> lowerEquality(expr)
     BinOp.Lt, BinOp.Le, BinOp.Gt, BinOp.Ge -> lowerRelational(expr)
     BinOp.BoolAnd, BinOp.BoolOr -> lowerShortCircuit(expr)
+    BinOp.Select -> error("CoreToLow: ~> 选择/聚合运算符应已在 Desugar 下降为逐车道表达式或 gather 内建调用")
 }
 
 /**

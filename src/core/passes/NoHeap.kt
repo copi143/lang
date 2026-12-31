@@ -1040,7 +1040,7 @@ private class RegionEscapeCheck(
         /** 产生堆分配的内建名单(rt_new_* 族)。 */
         val ALLOCATING_BUILTINS = setOf(
             "array", "str", "concat", "slice", "substr", "upper", "lower", "trim",
-            "push", "keys", "bytes",
+            "push", "keys", "bytes", "gather",
         )
     }
 }
