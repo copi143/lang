@@ -2,19 +2,23 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.shared.diag.Category
+import lumos.shared.diag.Diag
+import lumos.shared.diag.LintLevel
 import lumos.shared.diag.Span
 import lumos.standard.ast.*
 
 /**
  * env 隐式环境（docs/language-design.md §env）：
- * - 声明直接依赖 `@env(t: T)`（叶子声明位，T 必须是 struct，绑定名是隐式可变参数）；
+ * - 声明直接依赖 `@env([val|var] t: T)`（叶子声明位，T 必须是值类型且不含身份，
+ *   绑定名是隐式参数）；块头 `@env { ... }` 与声明级注解合并；
  * - 间接依赖由本模块的推导 pass 求传递闭包（fixpoint，递归环安全）；
  * - 调用点提供方解析：with 遮蔽栈（内层优先）→ 当前函数自身依赖集；
  * - 穿参在 Desugar 复用 var 参数的 inout ABI（调用方传槽地址，返回时提交）。
  *
  * 时序：registerDecls 解析声明位 → 体检查记录全部直接调用边（含 with 栈
  * 快照）→ 体检查完毕后 fixpoint 推导 → 回头解析每个记录的调用点的提供方
- * （被调方后检查也能拿到最终依赖集）。
+ * （被调方后检查也能拿到最终依赖集）。身份/值类型判定须等 struct 字段
+ * sema 解析完毕，故挂到 checkDecls 之后统一验证。
  */
 
 /** 体检查期间记录的直接调用边：推导 pass 的图与提供方解析的现场。 */
@@ -31,51 +35,169 @@ internal class PendingEnvCall(
     val genericCallee: FunDecl? = null,
 )
 
-/** 注册位解析 `@env`：位置合法性、struct 类型、类型唯一、名碰撞。返回声明位依赖。 */
+/** 待验证的 env 类型值语义：struct 字段 sema 在 checkDecls 才就绪，统一延后。 */
+internal data class PendingEnvValueType(
+    val span: Span,
+    val type: SemaType,
+    /** 诊断主语，如 `env 绑定 r 的类型` / `with 遮蔽值的类型`。 */
+    val label: String,
+    val fileName: String? = null,
+)
+
+/** env 类型键：struct 用类型名（与既有槽名一致），其余值类型用规范显示名。 */
+internal fun envTypeKey(ty: SemaType): String = when (ty) {
+    is SemaType.Struct -> ty.name
+    else -> TypeDisplay.type(ty)
+}
+
+/** 内建标量/语义类型：语法合法，但作为 env 类型默认报 lint（极易冲突）。 */
+private fun isBuiltinEnvType(ty: SemaType): Boolean = when (ty) {
+    is SemaType.Bits, is SemaType.PhaseInt, is SemaType.PseudoInt,
+    SemaType.Bool, SemaType.Tribool, SemaType.Char, SemaType.Str,
+    SemaType.Unit, SemaType.Never -> true
+    else -> false
+}
+
+private fun Check.reportEnvDiag(diag: Diag, span: Span, file: String?, message: String): Boolean {
+    val key = "${diag.code}|${file ?: ""}|$span|$message"
+    if (!reportedEnvAnnotationIssues.add(key)) return false
+    val level = diagnostics.lintFor(lint, file).levelOf(diag)
+    return when (level) {
+        LintLevel.Ignore -> false
+        LintLevel.Warning -> {
+            diagnostics.warning(diag.category, span, message, fileName = file, code = diag.code); true
+        }
+
+        LintLevel.Error -> {
+            diagnostics.error(diag.category, span, message, fileName = file, code = diag.code); true
+        }
+    }
+}
+
+private fun Check.reportEnvError(category: Category, span: Span, file: String?, message: String) {
+    val key = "$category|${file ?: ""}|$span|$message"
+    if (!reportedEnvAnnotationIssues.add(key)) return
+    diagnostics.error(category, span, message, fileName = file)
+}
+
+/** 注册位解析 `@env`：注解形态/位置、类型值域、类型唯一、名碰撞；返回声明位依赖。 */
 internal fun Check.parseEnvAnnotation(decl: FunDecl): List<EnvDep> {
     val env = decl.annotations.filter { it.name == "env" }
     if (env.isEmpty()) return emptyList()
+    val file = declFiles[decl]
+    for (a in env) {
+        if (a.hasArgList && a.args.isEmpty() && a.values.isEmpty() && a.named.isEmpty()) {
+            reportEnvDiag(
+                Diag.EnvEmptyArgs, a.span, file,
+                "@env() 是空注解:直接写 @env 或列出绑定（@env(r: RngEnv)）；空括号不提供任何依赖",
+            )
+        }
+        if (a.adjacentEnv) {
+            reportEnvDiag(
+                Diag.EnvConsecutive, a.span, file,
+                "相邻的 @env 注解可直接合并为一条（或放入同一个 @env 块）",
+            )
+        }
+        if (a.values.isNotEmpty() || a.named.isNotEmpty()) {
+            reportEnvError(
+                Category.Syntax, a.span, file,
+                "注解 @env 只接受绑定参数 [val|var] name: Type，不接受值实参或命名实参",
+            )
+        }
+    }
     val at = env.first().span
     when {
         decl.isFfi -> {
-            diagnostics.error(Category.Type, at, "ffi 声明不能带 @env（ABI 固定）")
+            reportEnvError(Category.Type, at, file, "ffi 声明不能带 @env（ABI 固定）")
             return emptyList()
         }
+
         decl.color == Color.Act -> {
-            diagnostics.error(
-                Category.Type, at,
+            reportEnvError(
+                Category.Type, at, file,
                 "act 不能带 @env（env 初值由 act 经 `with XxxEnv#{...} { }` 提供）",
             )
             return emptyList()
         }
 
         decl.color == Color.Def -> {
-            diagnostics.error(Category.Type, at, "def 不支持 @env（编译期求值无运行期环境）")
+            reportEnvError(Category.Type, at, file, "def 不支持 @env（编译期求值无运行期环境）")
             return emptyList()
         }
     }
     val deps = mutableListOf<EnvDep>()
     for (bind in env.flatMap { it.args }) {
         val ty = resolveType(bind.type)
-        if (ty !is SemaType.Struct) {
-            diagnostics.error(Category.Type, bind.span, "env 类型必须是 struct（类型→值注册表），得到 $ty")
+        if (ty is SemaType.Error) continue
+        if (ty is SemaType.PhaseInt) {
+            reportEnvError(Category.Type, bind.span, file, "env 类型不能是编译期整数（无运行时表示）")
             continue
         }
-        if (ty.name in genericStructs) {
-            diagnostics.error(Category.Unimplemented, bind.span, "env 类型暂不支持泛型 struct")
+        if (ty is SemaType.Mark) {
+            reportEnvError(Category.Type, bind.span, file, "env 类型不能是 mark（编译期擦除的标记类型）")
             continue
         }
-        if (deps.any { it.typeName == ty.name }) {
-            diagnostics.error(Category.Type, bind.span, "同一 env 类型 ${ty.name} 重复声明（类型→值注册表每型一槽）")
+        if (ty is SemaType.Struct && ty.name in genericStructs) {
+            reportEnvError(Category.Unimplemented, bind.span, file, "env 类型暂不支持泛型 struct")
+            continue
+        }
+        if (isBuiltinEnvType(ty)) {
+            reportEnvDiag(
+                Diag.EnvBuiltinType, bind.span, file,
+                "env 类型 ${TypeDisplay.type(ty)} 是内建类型,容易与其他同类型 env 用途冲突;" +
+                    "建议用专用 struct 包裹（--lint env-builtin-type=ignore 可放行）",
+            )
+        }
+        val simpleTypeName = (bind.type as? NamedType)?.name?.substringAfterLast('.')
+        if (simpleTypeName != null && bind.name == simpleTypeName) {
+            reportEnvDiag(
+                Diag.EnvBindTypeSameName, bind.span, file,
+                "env 绑定名 ${bind.name} 与类型名同名:体内值位解析为 env 绑定、类型位解析为类型;" +
+                    "建议变量小写、类型大写",
+            )
+        }
+        val key = envTypeKey(ty)
+        if (deps.any { it.typeName == key }) {
+            reportEnvError(
+                Category.Type, bind.span, file,
+                "同一 env 类型 $key 重复声明（类型→值注册表每型一槽）",
+            )
             continue
         }
         if (decl.params.any { it.name == bind.name } || deps.any { it.bindName == bind.name }) {
-            diagnostics.error(Category.Name, bind.span, "env 绑定名 ${bind.name} 与参数/其他 env 绑定重名")
+            reportEnvError(
+                Category.Name, bind.span, file,
+                "env 绑定名 ${bind.name} 与参数/其他 env 绑定重名",
+            )
             continue
         }
-        deps += EnvDep(ty.name, bind.name, ty)
+        pendingEnvValueTypes += PendingEnvValueType(bind.span, ty, "env 绑定 ${bind.name} 的类型", file)
+        deps += EnvDep(key, bind.name, ty, bind.kind)
     }
     return deps
+}
+
+/** checkDecls 之后统一验证 env 类型：必须是值类型、不得拥有身份（含嵌套）。 */
+internal fun Check.validateEnvValueTypes() {
+    val pending = pendingEnvValueTypes.toList()
+    pendingEnvValueTypes.clear()
+    for (p in pending) {
+        if (p.type is SemaType.Error) continue
+        val display = TypeDisplay.type(p.type)
+        val analysis = identityAnalysis(p.type)
+        val reason = when (analysis.fact) {
+            IdentityFact.Free -> continue
+            IdentityFact.Contains ->
+                "含身份类型（${analysis.path.joinToString(" → ")}）"
+
+            IdentityFact.Unknown ->
+                "无法证明不含身份（${analysis.path.joinToString(" → ")}）"
+        }
+        reportEnvError(
+            Category.Type, p.span, p.fileName,
+            "${p.label} $display $reason：env 变量必须是值类型、不得拥有身份",
+        )
+    }
 }
 
 /**
@@ -168,7 +290,11 @@ internal fun Check.resolveEnvCalls() {
                         diagnostics.error(Category.Type, p.span, "$what：def/编译期求值不支持 env 依赖")
                     p.caller.color == Color.Act -> diagnostics.error(
                         Category.Type, p.span,
-                        "$what：act 入口必须经 `with ${dep.typeName}#{...} { }` 提供初值",
+                        if (dep.sema is SemaType.Struct) {
+                            "$what：act 入口必须经 `with ${dep.typeName}#{...} { }` 提供初值"
+                        } else {
+                            "$what：act 入口必须提供初值（当前 with 遮蔽只支持 struct 值）"
+                        },
                     )
                     else -> diagnostics.error(
                         Category.Type, p.span,
@@ -200,7 +326,7 @@ internal fun Check.resolveEnvCalls() {
 
 /** `with RngEnv#{seed = 42} { ... }` 检查：值在外层语境求值,类型必须是 struct
  *  (决定遮蔽的 env 槽);生成帧内唯一遮蔽槽名,压栈后查体(更新不外泄——槽是
- *  块内新局部)。表达式值为块值。 */
+ *  块内新局部)。表达式值为块值。env 值类型不得含身份在 checkDecls 后统一验证。 */
 internal fun Check.withEnvExpr(stmt: WithEnvExpr): SemaType {
     val ty = expr(stmt.value)
     val struct = ty as? SemaType.Struct
@@ -217,6 +343,12 @@ internal fun Check.withEnvExpr(stmt: WithEnvExpr): SemaType {
     stmt.typeName = struct.name
     val slot = "\$env\$${struct.name}\$${envSlotCounter++}"
     stmt.slotName = slot
+    pendingEnvValueTypes += PendingEnvValueType(
+        stmt.span,
+        struct,
+        "with 遮蔽值的类型",
+        currentFun?.let { declFiles[it] },
+    )
     envWithStack.addLast(struct.name to slot)
     val bodyTy = blockValue(stmt.body)
     envWithStack.removeLast()

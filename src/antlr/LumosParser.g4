@@ -80,11 +80,13 @@ constDecl
 
 // 注解
 // - @name
+// - @name()
 // - @name(xxx = expr1, yyy = expr2, expr3, ...)
 // - @name(name: Type, ...)
+// - @env(val name: Type, var other: Type)
 annotations: (annotation nl?)+;
-annotation: AT NAME (LPAREN annotationArg (COMMA annotationArg)* RPAREN)?;
-annotationArg: NAME COLON type | NAME ASSIGN freeExpr | freeExpr;
+annotation: AT NAME (LPAREN (annotationArg (COMMA annotationArg)*)? RPAREN)?;
+annotationArg: (VAL | VAR)? NAME COLON type | NAME ASSIGN freeExpr | freeExpr;
 
 // 契约，身份的集合，支持定义超集与子集
 contractDecl

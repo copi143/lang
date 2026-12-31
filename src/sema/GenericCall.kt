@@ -166,6 +166,7 @@ internal fun genericConstraintDiagnosticMessage(
  * `val x: T = 5` 的伪值吸收进 Var(字面量携带 Var 类型，替换期做值域检查)。
  */
 internal fun Check.checkGenericFun(decl: FunDecl) {
+    validateAnnotations(decl.annotations)
     // 语境窗口(与 checkFun 对称,checkGenericFun 原无 try/finally——异常
     // 路径整段语境泄漏;快照机制统一修复)。
     val saved = saveCtx()

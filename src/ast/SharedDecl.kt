@@ -91,7 +91,7 @@ data class DefConstDecl(
  *  `@env(t: T, ...)` 的绑定是形参声明不是值,单列。 */
 data class Modifier(
     val name: String,
-    /** `@env` 的绑定参数(name: Type);其余注解恒空。 */
+    /** `@env` 的绑定参数([val|var] name: Type);其余注解恒空。 */
     val args: List<EnvBind> = emptyList(),
     /** 值实参(表达式,按序);`@env` 恒空。Check 折常量后**就地字面化**
      *  (整表替换),此后各消费点按字面量直读。 */
@@ -102,6 +102,10 @@ data class Modifier(
      *  同一块内声明共享同一 origin(块身份),sealed 以块为一次贡献。 */
     val origin: Span? = null,
     override val span: Span,
+    /** 源码显式写了括号实参表(即使为空: `@env()`);裸 `@env` 为 false。 */
+    val hasArgList: Boolean = false,
+    /** 同一注解组内直接紧跟在前一个 `@env` 之后(供连续 `@env` lint)。 */
+    val adjacentEnv: Boolean = false,
 ) : Node {
     /** 首个值实参折常量后的字符串(Check 就地字面化后恒可读;否则 null)。 */
     val constString: String? get() = (values.firstOrNull() as? StringLit)?.value
@@ -122,21 +126,35 @@ val CAPABILITY_DOMAINS: Set<String> = setOf("normal", "rawmem", "syscall")
  */
 val BATCH_ANNOTATIONS: Set<String> = CAPABILITY_DOMAINS + setOf("mem", "when")
 
+/**
+ * 块头可用的注解:批量作用域注解之外还有 `@env`(功能域块,合并入块内 fun 的绑定)。
+ * 文件头仍只接受 [BATCH_ANNOTATIONS]——`@env` 不支持文件形式。
+ */
+val BLOCK_ANNOTATIONS: Set<String> = BATCH_ANNOTATIONS + setOf("env")
+
 /** 命名实参(`name = expr`):调用点与注解实参共用;节点在 standard.ast
  *  (StandardExpr 是 sealed),见 [lumos.standard.ast.NamedArgExpr]。
  *  引用处写全限定名——本包与 standard.ast 常被同文件通配导入,别名会歧义。 */
 
-/** `@env(t: T)` 的绑定:t 是隐式可变参数名,T 必须是 struct(env 类型→值注册表)。 */
-data class EnvBind(val name: String, val type: TypeAst, override val span: Span) : Node
+/** `@env([val|var] t: T)` 的绑定:t 是隐式参数名,T 必须是值类型且不含身份。
+ *  kind 记录显式 val/var 前缀(省略默认 var);当前只记录不强制只读。 */
+data class EnvBind(
+    val name: String,
+    val type: TypeAst,
+    override val span: Span,
+    val kind: BindKind = BindKind.Var,
+) : Node
 
 /**
- * env 依赖条目：类型→值注册表的一行。bindName 为 null 表示推导所得
- * （源码不可指名，隐式参数名取 `$env$类型名`）；sema 由 Check 解析回填。
+ * env 依赖条目：类型→值注册表的一行。typeName 是类型键(struct 用类型名,
+ * 其余值类型用规范显示名);bindName 为 null 表示推导所得
+ * （源码不可指名，隐式参数名取 `$env$类型键`）；sema 由 Check 解析回填。
  */
 data class EnvDep(
     val typeName: String,
     val bindName: String?,
     var sema: SemaType? = null,
+    val kind: BindKind = BindKind.Var,
 ) {
     /** 隐式参数/槽名:声明位用绑定名,推断位用修饰名。 */
     val slotName: String get() = bindName ?: "\$env\$$typeName"

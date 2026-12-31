@@ -21,12 +21,20 @@ import org.antlr.v4.runtime.ParserRuleContext
 import org.antlr.v4.runtime.RecognitionException
 import org.antlr.v4.runtime.Recognizer
 import org.antlr.v4.runtime.Token
+import org.antlr.v4.runtime.TokenStream
 import org.antlr.v4.runtime.tree.ParseTree
 import org.antlr.v4.runtime.tree.TerminalNode
 
-class AstBuilder internal constructor(private val dsl: DslHost) {
+class AstBuilder internal constructor(
+    private val dsl: DslHost,
+    private val tokens: TokenStream? = null,
+) {
     /** 常规装载:每个文件一个宿主——处理器产出的定义归属这个文件,共享定义与唯一名字也以文件为范围。 */
-    constructor(diagnostics: DiagnosticBag? = null, fileName: String? = null) : this(DslHost(diagnostics, fileName))
+    constructor(
+        diagnostics: DiagnosticBag? = null,
+        fileName: String? = null,
+        tokens: TokenStream? = null,
+    ) : this(DslHost(diagnostics, fileName), tokens)
 
     private companion object {
         /** 列标注的合法取值；默认 unique 不需要写出。 */
@@ -35,7 +43,7 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
 
     /** 文件头 `@file [ … ]` 里的注解,原样映射(名字与实参是否合法由 Check 裁决);没有文件头时为空。 */
     fun headerAnnotations(header: LumosParser.FileAnnotationsContext?): List<Modifier> =
-        header?.let { annotations(it.annotation()) } ?: emptyList()
+        header?.let { annotations(it.annotation(), detectEnvConsecutive = false) } ?: emptyList()
 
     /**
      * 顶层声明逐条构建。Parse 的出错路径把"快路径已解析完的声明"与"全上下文重解析的尾部"
@@ -337,22 +345,63 @@ class AstBuilder internal constructor(private val dsl: DslHost) {
     private fun annotationSequence(groups: List<LumosParser.AnnotationsContext>): List<LumosParser.AnnotationContext> =
         groups.flatMap { it.annotation() }.sortedBy { it.start.tokenIndex }
 
-    private fun annotations(list: List<LumosParser.AnnotationContext>): List<Modifier> = list.map { a ->
-        // 实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;@env 的绑定(name: Type)单列。
-        // COLON 标记 env 绑定,ASSIGN 标记命名实参,其余为位置表达式;种类核对在 Check。
-        val values = a.annotationArg().filter { it.COLON() == null && it.ASSIGN() == null }
-            .map { arg -> freeExpr(arg.freeExpr()!!) }
-        val named = a.annotationArg().filter { it.ASSIGN() != null }.map { na ->
-            NamedArgExpr(na.NAME().text, freeExpr(na.freeExpr()!!), span(na))
+    /** 同一注解列表内前后两条注解之间只有空白/注释/换行(没有可见 token)。 */
+    private fun directlyAdjacent(
+        prev: LumosParser.AnnotationContext,
+        next: LumosParser.AnnotationContext,
+    ): Boolean {
+        val stream = tokens ?: return false
+        val from = prev.stop.tokenIndex + 1
+        val to = next.start.tokenIndex
+        for (i in from until to) {
+            val t = stream.get(i)
+            if (t.channel == Token.HIDDEN_CHANNEL) continue
+            if (t.type == LumosLexer.NL) continue
+            return false
         }
-        Modifier(
-            name = a.NAME().text,
-            args = a.annotationArg().filter { it.COLON() != null }
-                .map { EnvBind(it.NAME().text, it.type().build(), span(it)) },
-            values = values,
-            named = named,
-            span = a.span,
-        )
+        return true
+    }
+
+    private fun annotations(
+        list: List<LumosParser.AnnotationContext>,
+        detectEnvConsecutive: Boolean = true,
+    ): List<Modifier> {
+        var prev: LumosParser.AnnotationContext? = null
+        var envRunMarked = false
+        return list.map { a ->
+            // 实参与调用实参同文法:值参(表达式,按序)在前、命名参在后;@env 的绑定([val|var] name: Type)单列。
+            // COLON 标记 env 绑定,ASSIGN 标记命名实参,其余为位置表达式;种类核对在 Check。
+            val values = a.annotationArg().filter { it.COLON() == null && it.ASSIGN() == null }
+                .map { arg -> freeExpr(arg.freeExpr()!!) }
+            val named = a.annotationArg().filter { it.ASSIGN() != null }.map { na ->
+                NamedArgExpr(na.NAME().text, freeExpr(na.freeExpr()!!), span(na))
+            }
+            val isEnv = a.NAME().text == "env"
+            val p = prev
+            val adjacent = p != null && directlyAdjacent(p, a)
+            val directEnv = detectEnvConsecutive && isEnv && p?.NAME()?.text == "env" && adjacent
+            val markAdjacentEnv = directEnv && !envRunMarked
+            if (!isEnv || !adjacent) envRunMarked = false
+            if (markAdjacentEnv) envRunMarked = true
+            prev = a
+            Modifier(
+                name = a.NAME().text,
+                args = a.annotationArg().filter { it.COLON() != null }
+                    .map { arg ->
+                        val kind = when {
+                            arg.VAL() != null -> BindKind.Val
+                            arg.VAR() != null -> BindKind.Var
+                            else -> BindKind.Var
+                        }
+                        EnvBind(arg.NAME().text, arg.type().build(), span(arg), kind)
+                    },
+                values = values,
+                named = named,
+                span = a.span,
+                hasArgList = a.LPAREN() != null,
+                adjacentEnv = markAdjacentEnv,
+            )
+        }
     }
 
     private fun fn(

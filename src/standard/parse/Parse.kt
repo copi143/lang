@@ -288,7 +288,7 @@ object Parse {
             trimPredictionCache(generation)
         }
         // 文件头的 @lint 对本文件生效:语法层的可调诊断(分隔纪律、布局纪律)与检查层同属这个文件。
-        val builder = AstBuilder(diagnostics, fileName)
+        val builder = AstBuilder(diagnostics, fileName, outcome.stream)
         val fileLint = lintOf(builder.headerAnnotations(outcome.header), lint)
         // 同一位置的同一条消息只报一次:ANTLR 会在同一个 token 上把一处错误报两遍
         // (预测处一次、恢复时 match 又一次;块内声明是 no viable alternative + missing '}')。

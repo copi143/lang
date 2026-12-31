@@ -77,9 +77,10 @@ private fun Check.identityAnalysisUncached(
             is SemaType.Bits, is SemaType.PseudoInt, is SemaType.PhaseInt,
             SemaType.Bool, SemaType.Tribool, SemaType.Char, SemaType.Str,
             SemaType.Unit, SemaType.Never, is SemaType.Mark,
-            // 不透明外部类型没有 lumos 可写的内部:句柄本身不是可变对象。
-            is SemaType.Opaque,
             -> identityFree
+
+            // 不透明外部类型是身份句柄:传递即共享、只比同一性(identityType 同判)。
+            is SemaType.Opaque -> identityContains(TypeDisplay.type(type))
 
             is SemaType.Mut -> identityContains(TypeDisplay.type(type))
 

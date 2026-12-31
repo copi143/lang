@@ -57,6 +57,14 @@ enum class Diag(
         Category.Syntax, 5, "nested-array-type", LintLevel.Warning,
         "显式嵌套数组类型 [[T, M], N] 可简写为 [T, N, M],下标均可写 x[n][m] 或 x[n, m]",
     ),
+    EnvEmptyArgs(
+        Category.Syntax, 6, "env-empty-args", LintLevel.Warning,
+        "@env() 是空注解:直接写 @env 或列出绑定(@env(r: RngEnv));空括号不提供任何依赖",
+    ),
+    EnvConsecutive(
+        Category.Syntax, 7, "env-consecutive", LintLevel.Warning,
+        "相邻的 @env 注解可直接合并为一条(或放入同一个 @env 块);块头与内部声明的各一条不算相邻",
+    ),
     // ---- 类型(TYP):宽度纪律 ----
     MixedWidthBitwise(
         Category.Type, 1, "mixed-width-bitwise", LintLevel.Error,
@@ -92,6 +100,10 @@ enum class Diag(
     UnreachableCode(
         Category.Type, 7, "unreachable-code", LintLevel.Warning,
         "不可达路径上的代码(死代码):到达该处的路径已被值域事实排除,不判定为证出为假",
+    ),
+    EnvBuiltinType(
+        Category.Type, 8, "env-builtin-type", LintLevel.Error,
+        "env 类型是内建类型(i32 等):容易与其他同类型 env 用途冲突,建议用专用 struct 包裹;可降级/忽略",
     ),
     // ---- 别名(ALI):val/var/COW 写回 ----
     VarNeverWritten(
@@ -134,6 +146,10 @@ enum class Diag(
     PublicSignatureVisibility(
         Category.Name, 4, "pub-signature-visibility", LintLevel.Warning,
         "pub 声明的签名引用了没写 pub 的用户类型(文件私有/包内可见);包外拿得到值却写不出这个类型",
+    ),
+    EnvBindTypeSameName(
+        Category.Name, 5, "env-bind-type-same-name", LintLevel.Warning,
+        "env 绑定名与类型名同名(Foo: Foo):体内值位解析为 env 绑定、类型位解析为类型;建议变量小写、类型大写",
     ),
     // ---- 错误处理(RES):T or E 的位置纪律 ----
     OrBindType(

@@ -1113,16 +1113,17 @@ internal fun Check.validateTypeAnnotations(annotations: List<Modifier>, kind: St
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
 internal fun Check.validateAnnotations(annotations: List<Modifier>) {
-    // 块形式对注解逐一裁决:能力域、@mem 与 @when 支持块(语义即批量并入);
+    // 块形式对注解逐一裁决:能力域、@mem、@when 与 @env 支持块(语义即批量并入);
     // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
     // 块适配性由各注解的校验负责。
-    val blockCapable = BATCH_ANNOTATIONS
+    val blockCapable = BLOCK_ANNOTATIONS
     for (a in annotations) {
         if (a.origin != null && a.name !in blockCapable) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不支持块形式(请标注在单个声明上)")
         }
         // 命名参数:@section 的封段参数;@jvmMethod 的 interface = true(形态在 jvmBindingOf 核对)。
-        if (a.named.isNotEmpty() && a.name != "section" && a.name !in JVM_BINDING_ANNOTATIONS) {
+        // @env 的实参形态由 parseEnvAnnotation 统一核对(含泛型函数)。
+        if (a.named.isNotEmpty() && a.name != "section" && a.name != "env" && a.name !in JVM_BINDING_ANNOTATIONS) {
             diagnostics.error(Category.Syntax, a.named.first().span, "注解 @${a.name} 不接受命名参数")
         }
         when (a.name) {
@@ -1166,7 +1167,7 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             in JVM_BINDING_ANNOTATIONS -> {}
             // 能力域注解:语义校验在 validateFfiDomain/validateFunDomain。
             in capabilityDomains -> {}
-            // env 注解:带参合法;语义校验在 parseEnvAnnotation。
+            // env 注解:绑定/空括号/相邻 lint 与类型校验在 parseEnvAnnotation。
             "env" -> {}
             // @mem(级别):内存契约注解。local(L2)/stack(L1)/region(L3)已实施;
             // scoped(L4)是设计定稿未实施项。
@@ -1198,7 +1199,9 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             )
             else -> diagnostics.error(Category.Syntax, a.span, "未知的修饰 @${a.name}")
         }
-        if (a.name != "env" && a.args.isNotEmpty()) {
+        val emptyArgList = a.hasArgList && a.args.isEmpty() && a.values.isEmpty() && a.named.isEmpty()
+        val argCheckedByName = a.name in setOf("mem", "when", "requires", "ensures", "section", "symbol")
+        if (a.name != "env" && (a.args.isNotEmpty() || (emptyArgList && !argCheckedByName))) {
             diagnostics.error(Category.Syntax, a.span, "注解 @${a.name} 不接受参数（只有 @env 带绑定参数）")
         }
     }

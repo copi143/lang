@@ -44,6 +44,8 @@
 | SYN-003 | layout-trailing-comma | Error | 尾逗号纪律:单行书写禁尾逗号,闭合括号独立一行必须以尾逗号收束 |
 | SYN-004 | redundant-arrow | Warning | 空参数的 `->` 冗余:`{ }` 与 `{ -> }` 等价,箭头只是参数表与体的分隔 |
 | SYN-005 | nested-array-type | Warning | 显式嵌套数组类型 `[[T, M], N]` 可简写为 `[T, N, M]`,下标均可写 `x[n][m]` 或 `x[n, m]` |
+| SYN-006 | env-empty-args | Warning | `@env()` 是空注解:直接写 `@env` 或列出绑定(`@env(r: RngEnv)`);空括号不提供任何依赖 |
+| SYN-007 | env-consecutive | Warning | 相邻的 `@env` 注解可直接合并为一条(或放入同一个 `@env` 块);块头与内部声明的各一条不算相邻 |
 | EFF-001 | short-circuit-effect | Error | `&&`/`\|\|` 的右操作数含副作用,可能被短路跳过;条件副作用应写成 if 形态 |
 | EFF-002 | sibling-effect | Warning | 同一值运算并列组合了多个副作用;建议一行一个,先 val 绑定各效果再组合 |
 | EFF-003 | statement-effect | Warning | 一个顺序语句包含多个副作用;建议拆成多个语句,Atomic 读改写应改用单个 RMW |
@@ -60,10 +62,12 @@
 | TYP-005 | checked-refuted | Error | `@checked` 的检查被证出为假:断言、下标、溢出、前置/后置条件与循环不变量的值域和合法范围完全不相交,到达该处的每次执行都必然失败 |
 | TYP-006 | unreachable-assert | Warning | 不可达路径上的断言:到达该断言的路径已被值域事实排除(死代码),断言不会执行 |
 | TYP-007 | unreachable-code | Warning | 不可达路径上的代码(死代码):到达该处的路径已被值域事实排除,不判定为证出为假 |
+| TYP-008 | env-builtin-type | Error | env 类型是内建类型(`i32` 等):容易与其他同类型 env 用途冲突,建议用专用 struct 包裹;可降级/忽略 |
 | NAM-001 | shadow-builtin | Ignore | 局部绑定/参数遮蔽内建与预导入名(如 true/print/find);作用域内裸名指向新绑定,真内建经 %% 路径恒可达 |
 | NAM-002 | shadow-global | Ignore | 局部绑定/参数遮蔽全局函数或常量;作用域内同名引用不再指全局声明 |
 | NAM-003 | shadow-local | Ignore | 局部绑定/参数遮蔽外层局部绑定(含 lambda 参数);内层优先,同名不同物 |
 | NAM-004 | pub-signature-visibility | Warning | pub 声明的签名(参数/返回位/字段/载荷)引用了没写 pub 的用户类型;包外拿得到值却写不出这个类型,给类型写 pub 或收窄声明 |
+| NAM-005 | env-bind-type-same-name | Warning | env 绑定名与类型名同名(`Foo: Foo`):体内值位解析为 env 绑定、类型位解析为类型;建议变量小写、类型大写 |
 | RES-001 | or-bind-type | Error | val/var 标注里手写 `T or E` 类型(而非 `Result[T, E]`);`T or E` 只能用于函数返回位置,存储结果请使用 `Result[T, E]`(降级后等同 Result 标注;值仍须经 `as Result` 得到) |
 
 (扫尾按大类分批推进:每批 = 该类全部发射位定编号 + 本表增行,一个批次一个提交。)

@@ -210,6 +210,12 @@ class Check(
     /** with 遮蔽槽的帧内唯一名计数。 */
     internal var envSlotCounter = 0
 
+    /** env 注解级诊断/错误的去重集(块头注解并入多个声明时只报一次)。 */
+    internal val reportedEnvAnnotationIssues = mutableSetOf<String>()
+
+    /** 待验证的 env 类型(值语义/无身份;struct 字段 sema 在 checkDecls 后才就绪)。 */
+    internal val pendingEnvValueTypes = linkedSetOf<PendingEnvValueType>()
+
     /** 体检查期间记录的直接调用边(env 推导与提供方解析的现场)。 */
     internal val pendingEnvCalls = mutableListOf<PendingEnvCall>()
 
@@ -454,6 +460,8 @@ class Check(
         // 保证调用方与被调方的声明顺序无关（前向调用、自递归、互递归一致）。
         computeFunReturnDomains(program)
         checkDecls(program)
+        // env 类型值语义/无身份:须等 struct 字段 sema 全部解析后再判。
+        validateEnvValueTypes()
         // 未写入的 var 降级为 Val（必须在全部体检查之后运行，writtenSymbols 已完整）。
         markUnwrittenVarsEffectivelyVal(program)
         // 浮点字面量可能被二元协同/期望适配重新定型，域诊断只在最终类型确定后进行。
