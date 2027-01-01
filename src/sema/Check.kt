@@ -627,7 +627,10 @@ class Check(
                     // @requires 条件在参数作用域内按 Bool 检查;回填给 Desugar
                     // 下降进 CoreFunction.requires(体内证明前提 + 入口运行时检查)。
                     decl.semaRequires = requiresAnnotations.mapNotNull { a ->
-                        val cond = a.values.single() as StandardExpr
+                        // 实参个数不对(空括号 `@requires()`、两个条件)已由 validateAnnotations 点名,
+                        // 但流程不会在此停住——此前 single() 对空列表/多元素直接抛异常,已报的诊断
+                        // 随 Java 堆栈一起丢失。形态不对的不进契约处理。
+                        val cond = a.values.singleOrNull() as? StandardExpr ?: return@mapNotNull null
                         val type = expr(cond, expected = SemaType.Bool)
                         if (type != SemaType.Bool && type != SemaType.Error) {
                             diagnostics.error(
@@ -644,7 +647,7 @@ class Check(
                     if (ensuresAnnotations.isNotEmpty()) {
                         defineContractParam(ParamSymbol("result", currentReturn, BindKind.Val), decl.span)
                         decl.semaEnsures = ensuresAnnotations.mapNotNull { a ->
-                            val cond = a.values.single() as StandardExpr
+                            val cond = a.values.singleOrNull() as? StandardExpr ?: return@mapNotNull null
                             val type = expr(cond, expected = SemaType.Bool)
                             if (type != SemaType.Bool && type != SemaType.Error) {
                                 diagnostics.error(

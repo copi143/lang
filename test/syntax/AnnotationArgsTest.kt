@@ -54,6 +54,25 @@ class AnnotationArgsTest : LumosTest() {
         assertContains(ir, "llvm.used")
     }
 
+    // 注解文法放开空括号(@name())之后:@requires()/@ensures() 的形态诊断照常报出,但 checkFun
+    // 随后仍用 single() 取条件——空列表与多元素都直接抛异常,已报的诊断随 Java 堆栈丢失
+    // (fun/act/def、带不带 @checked 都崩)。checkFun 现在跳过形态不对的契约注解。
+    @Test
+    fun malformedContractAnnotationsAreDiagnosticsNotCrashes() {
+        val cases = listOf(
+            "@checked @requires()\nfun f(x: i32) -> i32 { return x + 1 }" to "@requires 需要恰一个布尔表达式",
+            "@checked @ensures()\nfun f(x: i32) -> i32 { return x + 1 }" to "@ensures 需要恰一个布尔表达式",
+            "@checked @requires(x > 0, x < 10)\nfun f(x: i32) -> i32 { return x + 1 }" to "@requires 需要恰一个布尔表达式",
+            "@checked @ensures(result > 0, result < 100)\nfun f(x: i32) -> i32 { return x + 1 }" to "@ensures 需要恰一个布尔表达式",
+            "@checked @ensures() act h(x: i32) -> i32 { return x + 1 }" to "@ensures 需要恰一个布尔表达式",
+            "@checked @requires() def e(x: i32) -> i32 { return x + 1 }" to "@requires 需要恰一个布尔表达式",
+        )
+        for ((decl, expected) in cases) {
+            val e = assertFailsWith<CompileError> { Compiler().lowerToCore("$decl\nact main -> i32 { return 0 }") }
+            assertContains(e.message!!, expected)
+        }
+    }
+
     @Test
     fun whenConditionsAreExpressions() {
         // @when 条件是普通常量表达式:逻辑组合、%%manifest 路径、预导入
