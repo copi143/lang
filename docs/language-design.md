@@ -164,7 +164,8 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 - `pin x { ... }`：`x` 在块内冻结，不可赋值、移动、释放、传给 `inout` 参数
 - `pin x = expr { ... }`：`expr` 在外层语境求值一次，绑定为块级新局部 `x` 并同样冻结；`x` 的槽只在块内有效
 - `&x.field` 产生 `[U]`：仅在 `pin` 块内有效，**不可逃逸**出作用域
-- `pin` 期间禁止：对 `x` 赋值、传给 `inout` 参数、返回 `x`
+- `pin` 期间禁止：对 `x` 赋值、传给 `inout` 参数、返回 `x`、经非局部退出带出、用 lambda 捕获 `x`（捕获是值快照，快照不是槽的当前值；逃逸出块的闭包握着已失效的槽——诊断均为「地址必须保持稳定」）
+- 覆盖测试 `test/backend/PlaceTest.kt`（`pinScalarDerefReadWrite`、`pinScalarIndexZeroIsDeref`、`lambdaCannotCapturePinnedSlot`）
 
 ---
 

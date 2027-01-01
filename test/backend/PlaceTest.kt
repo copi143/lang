@@ -75,6 +75,39 @@ class PlaceTest : LumosTest() {
         }
     """ expect "7\n8\n"
 
+    // pin 槽只在块内有效:lambda 捕获是值快照,快照下来的不是槽的当前值。此前块内调用读到
+    // 捕获瞬间的陈旧值(`x[] = 7` 之后 lambda 里仍是 42),逃逸出块的闭包被放行,pin 已有的
+    // 数组名再被捕获则编译器崩溃。与「禁止返回/传 inout/经非局部退出带出」是同一条规则。
+    @Test
+    fun lambdaCannotCapturePinnedSlot() {
+        val progs = listOf(
+            // 块内调用:此前输出 42。
+            "fun apply(f: fun() -> i32) -> i32 { return f() }\n" +
+                "act main -> i32 { print(pin x = 42 { val g = lambda { x[] } ; x[] = 7 ; apply(g) }) ; return 0 }",
+            // 逃逸出 pin 块:此前被放行,输出 42。
+            "fun apply(f: fun() -> i32) -> i32 { return f() }\n" +
+                "act main -> i32 { var g = lambda { -> 0 } ; pin x = 42 { g = lambda { x[] } } ; print(apply(g)) ; return 0 }",
+            // pin 已有的数组名:此前编译器崩溃(CoreToLow: 数组视图必须是定长)。
+            "act main -> i32 { val r = #[1, 2] ; print(pin r { val g = lambda { len(r[]) } ; g() }) ; return 0 }",
+        )
+        for (src in progs) {
+            this run src compile "pin 作用域内禁止用 lambda 捕获"
+        }
+        // 对照:捕获别的名字不受影响;pin 块内仍可创建并调用不涉及 x 的 lambda。
+        this run """
+            fun apply(f: fun() -> i32) -> i32 { return f() }
+            act main() -> i32 {
+                val y = 5
+                print(pin x = 42 {
+                    val g = lambda { y }
+                    x[] = 7
+                    apply(g) + x[]
+                })
+                return 0
+            }
+        """ expect "12\n"
+    }
+
     @Test
     fun singleElemIndexBeyondZeroRejected() = this run """
         act main() -> i32 {

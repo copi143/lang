@@ -1406,6 +1406,16 @@ class Check(
         if (sym !is LocalSymbol && sym !is ParamSymbol) return
         val innermost = lambdaCtxs.lastOrNull() ?: return
         if (scopeIndex >= innermost.baseScopeDepth) return
+        if (sym in pinned) {
+            // 捕获是值快照:快照下来的不是 pin 槽的当前值,lambda 体内却又按指针视图解引用
+            // (读到捕获瞬间的陈旧值);逃逸出 pin 块的闭包握着已失效的槽。与「禁止返回/传
+            // inout/经非局部退出带出」是同一条规则:pin 槽只在块内有效,地址必须保持稳定。
+            diagnostics.error(
+                Category.Alias, span,
+                "pin 作用域内禁止用 lambda 捕获 '${sym.name}'：地址必须保持稳定（槽只在块内有效）",
+            )
+            return
+        }
         if (sym.type is SemaType.FfiStruct) {
             // ffi struct 值是帧内存指针,入闭包环境会随帧消亡(v1 点名拒绝)。
             diagnostics.error(Category.Unimplemented, span, "lambda 暂不能捕获 ffi struct 值")
