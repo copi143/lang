@@ -545,14 +545,18 @@ class LowToLlvm(
         return cont
     }
 
-    /** 计算 slot_ptr(o, i) 的地址：flags==RT_REFS 无掩码头，否则 payload+8 起。 */
+    /** 计算 slot_ptr(o, i) 的地址:flags==RT_REFS(对象数组)无掩码头、槽距是指针宽度
+     *  (与 emitObjArrayChecks 同一约定);否则 MIXED 的 payload+8 起、8 字节单元。
+     *  与 rt.c 的 slot_ptr 保持一致——此前对两种对象都用 8 字节步长,ia32 上对象数组的
+     *  构造与带检查的动态下标读写分叉。 */
     private fun emitSlotObjAddr(o: Long, i: Long, name: String = "slot"): Long {
         val flags = loadI32(objFieldPtr(o, objFlagsOffset), "flags")
         val isRefs = m.icmp(LlvmPred.IntEq, flags, m.constInt(m.i32, rtRefsFlag), "isrefs")
         val base = m.select(isRefs, m.constInt(m.i64, 0), m.constInt(m.i64, 8), "base")
         val idx64 = m.sext(i, m.i64, "i64")
-        val idx8 = m.intMul(idx64, m.constInt(m.i64, 8), "i8")
-        val off = m.intAdd(idx8, base, "off")
+        val step = m.select(isRefs, m.constInt(m.i64, ptrAlign().toLong()), m.constInt(m.i64, 8), "step")
+        val idx = m.intMul(idx64, step, "idx")
+        val off = m.intAdd(idx, base, "off")
         val total = m.intAdd(off, m.constInt(m.i64, objPayloadOffset), "total")
         return m.gep(m.i8, o, listOf(total), name)
     }

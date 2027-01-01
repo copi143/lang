@@ -217,11 +217,14 @@ Obj *rt_region_materialize(Obj *o) {
 }
 
 static char *slot_ptr(Obj *o, int32_t i) {
-    /* 裸 Obj* 槽(对象数组,RT_REFS)无 MIXED 的 8 字节掩码头。
+    /* 裸 Obj* 槽(对象数组,RT_REFS)无 MIXED 的 8 字节掩码头,槽距是指针宽度——与
+       rt_new_obj_array 的分配、rt_obj_array_get/set 的定址同一约定。此前硬编码 8 字节:
+       64 位上恰等于 sizeof(Obj*),ia32 上字面量构造第二个元素即写到 payload 之外。
+       MIXED 记录的槽是 8 字节单元(掩码按单元标记、编译器布局按单元算偏移)。
        不能按 type_id==5 判定:struct/variant 与数组共享 id 空间,
        id 恰为 5 的 MIXED 对象会被错位定址(掩码被当槽位写掉)。 */
-    size_t base = o->flags == RT_REFS ? 0 : 8;
-    return o->payload + base + (size_t)i * 8;
+    if (o->flags == RT_REFS) return o->payload + (size_t)i * sizeof(Obj *);
+    return o->payload + 8 + (size_t)i * 8;
 }
 
 Obj *rt_alloc(int32_t type_id, int32_t payload_size, int32_t flags) {

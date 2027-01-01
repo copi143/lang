@@ -291,6 +291,43 @@ class CrossArchTest : LumosTest() {
         assertEquals("42\nia32\n", out)
     }
 
+    // 对象数组的两条定址通道必须同一槽距:字面量构造与「已证明在界」的下标走槽通道
+    // (rt_set_slot_obj / rt_slot_obj),带检查的动态下标、克隆、拼接、释放遍历走对象数组通道。
+    // 此前槽通道硬编码 8 字节、对象数组通道按指针宽度——64 位上相等,ia32 上构造第二个元素
+    // 就写到 payload 之外,读取又按 4 字节步长取到错位数据(SIGSEGV)。同一份程序在三个架构上跑。
+    @Test
+    fun objectArraysUseOneSlotStrideOnEveryArch() {
+        val src = """
+        struct P { a: i32, b: i32 }
+        fun pick(ss: [string], i: i32) -> string { return ss[i] }
+        act main -> i32 {
+            val ss: [string] = #["a", "bb", "ccc"]
+            print(ss[1])
+            print(ss[2])
+            print(len(ss))
+            val ps = #[P#{ a: 1, b: 2 }, P#{ a: 3, b: 4 }]
+            print(ps[1].a + ps[0].b)
+            var i = 0
+            while i < len(ss) {
+                print(pick(ss, i))
+                i = i + 1
+            }
+            val n = concat(ss, #["d"])
+            print(len(n))
+            print(n[3])
+            val copy = ss
+            print(copy[0])
+            return 0
+        }
+        """.trimIndent()
+        val expected = "bb\nccc\n3\n5\na\nbb\nccc\n4\nd\na\n"
+        assertEquals(expected, LlvmTestSupport.crossRun(src, amd64), "amd64")
+        for ((target, qemu) in listOf(ia32 to "qemu-i386", arm64 to "qemu-aarch64")) {
+            assumeTrue(LlvmTestSupport.qemuFor(target.arch) != null, "需要 $qemu")
+            assertEquals(expected, LlvmTestSupport.crossRun(src, target), target.arch.key)
+        }
+    }
+
     @Test
     fun ia32HeapAndI64CaptureViaQemu() {
         // 32 位指针槽 + i64 捕获槽回归:env 槽是统一 8 字节(i64 store 不得

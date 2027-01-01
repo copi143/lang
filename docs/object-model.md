@@ -90,9 +90,13 @@ lowering 侧的 `isObjElem`、`boxedVariant` 的 `hasObj`、`readMixedPayload`�
 
 ## 槽定址（易错点）
 
-`slot_ptr(o, i)`：REFS 基址 0（裸槽），其余基址 8（跳过 MIXED 掩码头）。
+`slot_ptr(o, i)`：REFS 基址 0（裸槽），槽距是指针宽度（`sizeof(Obj *)`，与 `rt_new_obj_array`
+的分配、`rt_obj_array_get/set` 的定址同一约定）；其余基址 8（跳过 MIXED 掩码头），槽距是 8 字节单元。
 **判断依据是 flags**。所有 `rt_slot_*` / `rt_set_slot_*` 共用
-这一定址；新增持有槽的形态必须同时考虑两种基址。struct 标量字段改用
+这一定址；新增持有槽的形态必须同时考虑两种基址与两种槽距。编译器内联的等价物
+（`LowToLlvm.emitSlotObjAddr`）必须与之一致——此前两边对 REFS 都用 8 字节步长，64 位上
+恰等于指针宽度，ia32 上对象数组的字面量构造写到 payload 之外、带检查的动态下标读到错位数据
+（`test/backend/CrossArchTest.kt` 的 `objectArraysUseOneSlotStrideOnEveryArch`）。struct 标量字段改用
 `rt_field_slot(o, byte_offset)` 按布局偏移取地址，不经过槽序。
 
 ## 变体的两种形态
