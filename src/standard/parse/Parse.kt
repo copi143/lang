@@ -478,6 +478,16 @@ object Parse {
             e.token.type == LumosLexer.LT_TILDE ->
                 "`<~` 不是运算符：选择/聚合运算符写作 `~>`（选择子/索引在左、数据在右）；`<` 与后续表达式之间请加空格或改写"
 
+            // 连写的比较/移位记号同属禁用连写(词法器为消除歧义单列,不参与任何产生式)。
+            e.token.type == LumosLexer.DARROWL ->
+                "`<<-` 不是运算符：左移后面跟负数时必须加空格（写作 `a << -1`）"
+
+            e.token.type == LumosLexer.LARROWL ->
+                "`<--` 不是运算符：比较 `<` 与后面的负号之间必须加空格（写作 `a < -b`）"
+
+            e.token.type == LumosLexer.SPACESHIP ->
+                "`<=>` 不是运算符：没有三路比较；请分别用 `<`、`<=` 等比较"
+
             // DSL 词是字面量位的表达式:出现在别的位置(顶层声明位、类型位……)时点名意图——
             // ANTLR 的原话会把整段正文倒进消息里。
             e.token.type == LumosLexer.DSTRING -> {

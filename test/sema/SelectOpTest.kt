@@ -399,6 +399,11 @@ class SelectOpTest : LumosTest() {
             return 0
         }
         """ compile "`<~` 不是运算符"
+        // 同批单列的另外三个记号(词法器为消除歧义单列,不参与任何产生式):此前只有
+        // ANTLR 的「mismatched input」加级联错误,`x<<-1` 从可编译变成晦涩报错。
+        this run "act main() -> i32 { val x = 1'i32 ; print(x<<-1) ; return 0 }" compile "`<<-` 不是运算符"
+        this run "act main() -> i32 { val b = 2 ; if 1<--b { print(1) } ; return 0 }" compile "`<--` 不是运算符"
+        this run "act main() -> i32 { val b = 2 ; if 1<=>b { print(1) } ; return 0 }" compile "`<=>` 不是运算符"
         // 加空格后是普通比较/一元负;~>> / <<~ 循环移位不受影响。
         this run """
         act main() -> i32 {
