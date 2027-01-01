@@ -1208,19 +1208,37 @@ internal fun Check.adaptLiteral(e: StandardExpr, target: SemaType.Bits): SemaTyp
     else -> null
 }
 
-/** `==`/`!=` 按内容比较的类型域:bool 与对象(string/数组/struct/variant)
- *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。 */
-internal fun Check.comparableByContent(t: SemaType): Boolean =
-    t is SemaType.Map ||
-    t == SemaType.Bool || t == SemaType.Tribool || t == SemaType.Str || t == SemaType.Unit ||
-            (t is SemaType.Array && !identityType(t.elem) && comparableByContent(t.elem)) ||
-            (t is SemaType.Struct && !hasIdentityField(t) && !identityType(t)) ||
-            t is SemaType.Variant ||
-            (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char
+/** `==`/`!=` 按内容比较的类型域:bool 与对象(string/数组/struct/variant/Map)
+ *  加标量回退(数值对通常已走 promoteCompare,此处的标量是同型兜底)。
+ *
+ *  身份类型(identity struct、mut[T])出现在任何深处都不在内——内容相等对身份不成立。
+ *  判定递归进行:struct 看每个字段、variant 看每个载荷、Map 看键与值、数组看元素。
+ *  此前 struct 只看直接字段是不是身份类型,variant 与 Map 不看内部:
+ *  `Deep{inner: Wrap{c: Cell}}` 被放行,两个不同的 Cell 按内容判为相等。
+ *  进行中的类型再次出现(经数组/对象字段引用自身的递归类型)视为可比。 */
+internal fun Check.comparableByContent(t: SemaType, visiting: MutableSet<String> = HashSet()): Boolean = when {
+    t is SemaType.Map -> comparableByContent(t.key, visiting) && comparableByContent(t.value, visiting)
+    t == SemaType.Bool || t == SemaType.Tribool || t == SemaType.Str || t == SemaType.Unit -> true
+    t is SemaType.Array -> comparableByContent(t.elem, visiting)
+    t is SemaType.Struct -> !identityType(t) && (t.name in visiting || fieldsComparable(t, visiting))
+    // variants 按构造子名索引,按类型名取构造子列表(MatchDomain 同一惯例)。
+    t is SemaType.Variant ->
+        variants.values.flatten().filter { it.variantTypeName == t.name }
+            .all { v -> v.payload?.let { comparableByContent(it, visiting) } ?: true }
+    (t is SemaType.Bits && t.arith != NumArith.None) || t == SemaType.Char -> true
+    else -> false
+}
 
-/** struct 的字段序列里是否有身份类型(mut[T]/identity struct)。 */
-internal fun Check.hasIdentityField(t: SemaType.Struct): Boolean =
-    structs[t.name]?.fields?.any { identityType(it.sema) } == true
+/** struct 的每个字段都能按内容比较;查不到声明的类型维持此前「可比」的判定。 */
+private fun Check.fieldsComparable(t: SemaType.Struct, visiting: MutableSet<String>): Boolean {
+    val fields = structs[t.name]?.fields ?: return true
+    visiting += t.name
+    try {
+        return fields.all { f -> f.sema?.let { comparableByContent(it, visiting) } ?: true }
+    } finally {
+        visiting -= t.name
+    }
+}
 
 /** 伪类型(int)归一的一侧:对侧是具体非浮点 Bits 时物化——比较走值域梯子
  *  (+promoteCompare 提升),其余运算物化到对侧;不适用返回 null。 */

@@ -142,6 +142,10 @@ MIXED 载荷槽的五种形态（构造与读取对称）：
 | 闭包 | 身份相等 | 指针比较 |
 | Map | 键值集等价（与顺序无关） | `rt_map_eq` |
 
+身份类型（identity struct、`mut[T]`）出现在任何深处都不可用 `==`：Check 按类型递归判定
+（struct 看每个字段、variant 看每个载荷、Map 看键与值、数组看元素），深度嵌入的身份对象不会被按内容比较
+（`test/sema/IdentityTest.kt` 的 `equalityRejectedOnIdentityNestedAtAnyDepth`）。
+
 含指针的形态**不可**用 memcmp（对象数组/嵌套对象字段会退化成指针比较）；
 MIXED 载荷的宽标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出），
 struct 标量字段按真实宽度比较。

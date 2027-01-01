@@ -77,6 +77,81 @@ class IdentityTest : LumosTest() {
     }
     """ compile "该类型不能用 == 比较内容"
 
+    // 身份类型出现在任何深处都拒绝。此前 comparableByContent 对 struct 只看直接字段是不是身份
+    // 类型、variant 与 Map 不看内部:`Deep{inner: Wrap{c: Cell}}`、载荷为 Cell 的 variant、值为
+    // Cell 的 Map、数组元素与元组里的 Wrap 都被放行,两个不同的 Cell 按内容判为相等。判定改为
+    // 递归(进行中的类型再次出现视为可比,递归类型不死循环)。
+    @Test
+    fun equalityRejectedOnIdentityNestedAtAnyDepth() {
+        val cases = listOf(
+            """
+            identity struct Cell {v: i32}
+            struct Wrap {c: Cell}
+            struct Deep {inner: Wrap}
+            act main() -> i32 {
+                val a = Deep#{ inner: Wrap#{ c: Cell#{ v: 1 } } }
+                val b = Deep#{ inner: Wrap#{ c: Cell#{ v: 1 } } }
+                print(if a == b { 1 } else { 0 })
+                return 0
+            }
+            """ to "该类型不能用 == 比较内容",
+            """
+            identity struct Cell {v: i32}
+            variant Opt {none, some(Cell)}
+            act main() -> i32 {
+                val a = Opt.some(Cell#{ v: 1 })
+                val b = Opt.some(Cell#{ v: 1 })
+                print(if a == b { 1 } else { 0 })
+                return 0
+            }
+            """ to "该类型不能用 == 比较内容",
+            """
+            identity struct Cell {v: i32}
+            act main() -> i32 {
+                val a: Map[string, Cell] = #{ "k": Cell#{ v: 1 } }
+                val b: Map[string, Cell] = #{ "k": Cell#{ v: 1 } }
+                print(if a == b { 1 } else { 0 })
+                return 0
+            }
+            """ to "该类型不能用 == 比较内容",
+            """
+            identity struct Cell {v: i32}
+            struct Wrap {c: Cell}
+            act main() -> i32 {
+                val a = #[Wrap#{ c: Cell#{ v: 1 } }]
+                val b = #[Wrap#{ c: Cell#{ v: 1 } }]
+                val t = (1, Wrap#{ c: Cell#{ v: 1 } })
+                print(if a == b { 1 } else { 0 })
+                print(if t == t { 1 } else { 0 })
+                return 0
+            }
+            """ to "该类型不能用 == 比较内容",
+        )
+        for ((src, expected) in cases) {
+            this run src.trimIndent() compile expected
+        }
+        // 对照:不含身份的嵌套 struct、variant、递归类型照常按内容比较。
+        this run """
+        struct Wrap {i: i32}
+        struct Deep {inner: Wrap}
+        variant Opt {none, some(i32)}
+        struct Node {children: [Node]}
+        act main() -> i32 {
+            val a = Deep#{ inner: Wrap#{ i: 1 } }
+            val b = Deep#{ inner: Wrap#{ i: 2 } }
+            print(if a == a { 1 } else { 0 })
+            print(if a == b { 1 } else { 0 })
+            print(if Opt.some(1) == Opt.some(1) { 1 } else { 0 })
+            print(if Opt.some(1) == Opt.none { 1 } else { 0 })
+            val leaf = Node#{ children: array(0) }
+            val t = Node#{ children: #[leaf] }
+            val u = Node#{ children: #[Node#{ children: array(0) }] }
+            print(if t == u { 1 } else { 0 })
+            return 0
+        }
+        """ expect "1\n0\n1\n0\n1\n"
+    }
+
     @Test
     fun sameRejectedOnValueTypes() = this run """
     struct P {x: i32}
