@@ -429,11 +429,20 @@ private fun CoreToLow.FunctionLowering.lowerStrBuiltin(arg: CoreExpr): LV {
 }
 
 internal fun CoreToLow.FunctionLowering.printTarget(ty: SemaType): String = when {
-    // 窄整已在实参侧提升;33..64 位有符号经 i64 通道;
-    // u64 与 >64 位走编译器按需生成的 __print_bits 系列(u64 的 ≥2^63 值
-    // 经 i64 通道会按补码误打印——曾经的已知边界,现已路由到生成器)。
-    ty is SemaType.Bits && ty.arith != NumArith.Float && ty.width <= 32 -> "rt_print_i32"
-    ty is SemaType.Bits && ty.arith == NumArith.Signed && ty.width <= 64 -> "rt_print_i64"
+    // 目标函数的参数类型必须与 widenedForPrint 实际送出的宽度一致:
+    // - 窄整(<32)在实参侧按符号性扩展到 i32,不论符号都走 i32 通道(无符号零扩展后 < 2^31);
+    // - i32 同上;
+    // - 33..63 位在实参侧扩展到 i64,不论符号都走 i64 通道——无符号零扩展后必然 < 2^63,
+    //   按有符号打印也是对的。此前无符号的 48 位被选到期望 i48 的 __print_bits48_u,
+    //   调用处 LowCheck 内部错误(期望 Int(48),实际 Int(64));
+    // - i64 原宽即 i64,同走 i64 通道;
+    // - u32 此前落进「<= 32」的 i32 通道,4294967295 打印成 -1;u64 与 >64 位、u32 走
+    //   编译器按需生成的 __print_bits 系列(u64 的 ≥2^63 值经 i64 通道会按补码误打印——
+    //   曾经的已知边界,现已路由到生成器)。
+    ty is SemaType.Bits && ty.arith != NumArith.Float &&
+        (ty.width < 32 || (ty.width == 32 && ty.arith == NumArith.Signed)) -> "rt_print_i32"
+    ty is SemaType.Bits && ty.arith != NumArith.Float &&
+        (ty.width in 33..63 || (ty.width == 64 && ty.arith == NumArith.Signed)) -> "rt_print_i64"
     ty is SemaType.Bits && ty.arith != NumArith.Float -> bitsPrintName(ty)
     ty is SemaType.Bits -> "lm_f64_g6"
     ty == SemaType.Bool -> "rt_print_bool"

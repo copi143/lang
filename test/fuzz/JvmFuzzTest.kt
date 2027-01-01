@@ -149,27 +149,11 @@ class JvmFuzzTest {
     }
 
     /**
-     * 已知差异（docs/jvm-backend.md §5.5）：两边只在这些点上允许不同。
-     * 运行期整数除零两边一致：原生由 DivisionByZeroGuard 显式 trap（134 与 `rt: division by zero`）。
+     * 已知差异（docs/jvm-backend.md §5.5）：两边只在这些点上允许不同。fuzz 语料内当前没有:
+     * 运行期整数除零两边一致（原生由 DivisionByZeroGuard 显式 trap），u32 的打印两边一致
+     * （原生此前走 i32 的有符号通道）。保留作扩展点。
      */
-    private fun explained(native: Outcome, jvm: Outcome): Boolean {
-        // 值 ≥ 2^31 的 u32：JVM 按无符号打印，原生走 i32 的有符号打印——逐行相同，差异行只差一个 u32 的回绕。
-        return native.code == jvm.code && onlyU32PrintDiffers(native.output, jvm.output)
-    }
-
-    private fun onlyU32PrintDiffers(native: String, jvm: String): Boolean {
-        val a = native.split('\n')
-        val b = jvm.split('\n')
-        if (a.size != b.size) return false
-        var differences = 0
-        for (i in a.indices) {
-            if (a[i] == b[i]) continue
-            val v = b[i].toLongOrNull() ?: return false
-            if (v < (1L shl 31) || v >= (1L shl 32) || a[i] != (v - (1L shl 32)).toString()) return false
-            differences++
-        }
-        return differences > 0
-    }
+    private fun explained(native: Outcome, jvm: Outcome): Boolean = false
 
     @Test
     fun jvmBackendMatchesNativeOnGeneratedPrograms() {

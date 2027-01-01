@@ -59,6 +59,34 @@ class ArbitraryWidthTest : LumosTest() {
     }
     """ expect "9999999999999999999\n9223372036854775808\n18446744073709551615\n9223372036854775808\n"
 
+    // print 的通道路由:目标函数的参数宽度必须与实参侧扩展后的宽度一致。此前 u32 落进 i32 通道
+    // (4294967295 打印成 -1),33..63 位的无符号被选到期望原宽的 __print_bits{N}_u 而实参已扩展到
+    // i64——调用处 LowCheck 内部错误(期望 Int(48),实际 Int(64))。
+    @Test
+    fun unsignedPrintChannels() {
+        this run """
+        act main -> i32 {
+            val a = 4294967295'u32
+            val b = 2147483648'u32
+            val c = 2147483647'u32
+            val d = 65535'u16
+            val e = 255'u8
+            print(a)
+            print(b)
+            print(c)
+            print(d)
+            print(e)
+            print(8589934591'u33)
+            print(16777215'u40)
+            print(4294967295'u48)
+            print(9223372036854775807'u63)
+            print(140737488355327'i48)
+            print(-140737488355327'i48)
+            return 0
+        }
+        """ expect "4294967295\n2147483648\n2147483647\n65535\n255\n8589934591\n16777215\n4294967295\n9223372036854775807\n140737488355327\n-140737488355327\n"
+    }
+
     @Test
     fun wideLiteralWithFiniteSuffixChecked() {
         // [2^63, 2^64) 的值带有限后缀:u64 放得下;i64 点名(位模式不得静默当负数)。
