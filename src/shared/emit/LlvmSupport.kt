@@ -192,10 +192,20 @@ class LlvmModule(
      */
     fun addUsed(globals: List<Long>) = addUsedLike("llvm.used", globals)
 
+    /** llvm.used / llvm.compiler.used 已登记的条目:同名全局在模块里只能有一个。 */
+    private val usedEntries = HashMap<String, MutableList<Long>>()
+
     private fun addUsedLike(name: String, globals: List<Long>) {
         if (globals.isEmpty()) return
-        val arrTy = LLVMCore.LLVMArrayType2(ptr, globals.size.toLong())
-        val init = LLVMCore.LLVMConstArray2(ptr, buffer(globals))
+        // LLVMAddGlobal 对重名会自动改名(`llvm.used` → `llvm.used.1`),改名后的数组不再是
+        // 特殊全局,其中的条目随之失去保留作用:模块同时含带体 ffi 函数与 ffi val 导出时,
+        // 两处各登记一次,导出常量被 --gc-sections 整段裁掉。这里把同名登记并成一个数组:
+        // 先删旧的全局,再按全部条目重建(appending 数组的长度属于类型,改不了初始化器)。
+        val entries = usedEntries.getOrPut(name) { mutableListOf() }
+        if (entries.isNotEmpty()) LLVMCore.LLVMDeleteGlobal(LLVMCore.LLVMGetNamedGlobal(module, name))
+        for (g in globals) if (g !in entries) entries += g
+        val arrTy = LLVMCore.LLVMArrayType2(ptr, entries.size.toLong())
+        val init = LLVMCore.LLVMConstArray2(ptr, buffer(entries))
         val g = LLVMCore.LLVMAddGlobal(module, arrTy, name)
         LLVMCore.LLVMSetLinkage(g, LLVMCore.LLVMAppendingLinkage)
         LLVMCore.LLVMSetSection(g, "llvm.metadata")

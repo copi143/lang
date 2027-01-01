@@ -5,6 +5,7 @@ import lumos.shared.diag.CompileError
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import java.nio.file.Path
 
 /**
  * `ffi val` 导出常量与 `@section` 段放置（docs/system-programming.md §7.1）：
@@ -41,6 +42,41 @@ class SectionTest : LumosTest() {
         assertTrue("section" !in global, "无 @section 不改段:$global")
         val used = ir.lineSequence().firstOrNull { it.contains("@llvm.used") }
         assertTrue(used != null && "@BootMagic" in used, "used 数组应收 @BootMagic:$used")
+    }
+
+    // 模块同时含带体 ffi 函数与 ffi val 导出时,两处各登记一次 llvm.used:LLVMAddGlobal 对重名
+    // 自动改名,第二个成了 @llvm.used.1——不再是特殊全局,导出常量被 --gc-sections 整段裁掉
+    // (examples/no-manifest/memory-ffi/vectors.lm 的 Vectors 表曾从产物里消失)。只查「IR 含
+    // @llvm.used」的断言拦不住它:这里锁定只有一个数组,且链接后符号仍在。
+    @Test
+    fun ffiValAndBodiedFfiShareOneUsedList() {
+        val src = """
+            @normal ffi fun f(x: i32) -> i32 { return x + 1 }
+            @section(".boot") ffi val Magic: u32 = h'12345678
+            act main() -> i32 {
+                print(Magic)
+                print(f(1))
+                return 0
+            }
+        """.trimIndent()
+        val used = ir(src).lineSequence().filter { it.contains("llvm.used") }.toList()
+        assertEquals(1, used.size, "llvm.used 只能有一个数组:$used")
+        assertTrue("@f" in used.single() && "@Magic" in used.single(), "导出函数与导出常量应在同一个数组里:${used.single()}")
+        val symbols = LlvmTestSupport.nmSymbolsOf(src)
+        org.junit.jupiter.api.Assumptions.assumeTrue(symbols != null, "nm 不可用")
+        assertTrue("Magic" in symbols!!, "链接后导出常量应保留:$symbols")
+        assertTrue("f" in symbols, "链接后带体 ffi 函数应保留:$symbols")
+        this run src expect "305419896\n2\n"
+    }
+
+    @Test
+    fun vectorsExampleKeepsExportedTable() {
+        // 真实语料:向量表与处理函数并存,此前产物里没有 Vectors。
+        val symbols = LlvmTestSupport.nmSymbols(Path.of("examples/no-manifest/memory-ffi/vectors.lm"))
+        org.junit.jupiter.api.Assumptions.assumeTrue(symbols != null, "nm 不可用")
+        for (name in listOf("Vectors", "reset_handler", "timer_handler", "irq5_stub")) {
+            assertTrue(name in symbols!!, "$name 应保留在产物里")
+        }
     }
 
     @Test

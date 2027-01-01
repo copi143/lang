@@ -179,6 +179,39 @@ internal object LlvmTestSupport {
         }
     }
 
+    /**
+     * 编译到可执行文件后用 `nm` 读出的符号名集合——导出保留的端到端断言:`--gc-sections`
+     * 在链接时才裁剪,IR 里登记了 llvm.used 不代表符号留在产物里。`nm` 缺席返回 null,
+     * 调用方用 assumeTrue(symbols != null) 跳过。
+     */
+    fun nmSymbols(sourceFile: Path): Set<String>? {
+        if (!commandExists("nm")) return null
+        val dir = TempDirs.create("nm-")
+        try {
+            val bin = dir.resolve("out")
+            Compiler().compileToBinary(sourceFile, bin)
+            val process = ProcessBuilder(listOf("nm", bin.toString())).redirectErrorStream(true).start()
+            val out = process.inputStream.readBytes().decodeToString()
+            process.waitFor()
+            // 行形态:`<地址> <类型> <名称>`;未定义符号没有地址(`                 U name`)。
+            return out.lineSequence().filter { it.isNotBlank() }.map { it.trim().substringAfterLast(' ') }.toSet()
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    /** [nmSymbols] 的源码文本入口。 */
+    fun nmSymbolsOf(src: String, fileName: String = "test.lm"): Set<String>? {
+        val dir = TempDirs.create("nm-src-")
+        try {
+            val srcFile = dir.resolve(fileName)
+            srcFile.toFile().writeText(src)
+            return nmSymbols(srcFile)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
     /** qemu-system(-M [machine])是否可用(裸机端到端的前提)。 */
     fun qemuSystemFor(arch: Arch): String? {
         val name = when (arch) {

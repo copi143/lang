@@ -471,7 +471,10 @@ sealed 语义：
   全程序唯一，重复点名。
 - **带体 ffi 函数设定为保留**：定义登记进 `llvm.used`——消费方在模块外
   （其它语言、加载器、链接脚本），模块内可达性不代表活性。无体 ffi
-  是声明，不占产物空间，不参与保留。
+  是声明，不占产物空间，不参与保留。带体 ffi 函数与 `ffi val` 导出常量登记进**同一个**
+  `llvm.used` 数组：模块内该全局只能有一个——再登记一次时 LLVM 会把新数组自动改名
+  （`llvm.used.1`），改名后不再是特殊全局，其中的条目随之失去保留作用，被 `--gc-sections`
+  裁掉（两者并存的模块里，导出常量曾整段消失）。
 - 保留机制与前节同源：语言不设独立的「保留」注解——带体 ffi 的身份
   即导出定义，保留随之成立。
 
@@ -562,7 +565,10 @@ LowToLlvm `emitSyscall` 经 `LlvmModule.inlineAsm` 发 `LLVMGetInlineAsm`
 `linkedConsts`（internal 档，CoreEval 回填原体）→ `constInitOf`
 符号引用与别名展开（CoreToLow）→ 全局 init 的函数符号常量与
 下标直达 GEP（LowToLlvm）。
-覆盖测试：`test/backend/FnAddrTest.kt`、`examples/no-manifest/memory-ffi/vectors.lm`。
+覆盖测试：`test/backend/FnAddrTest.kt`、`examples/no-manifest/memory-ffi/vectors.lm`；
+`test/backend/SectionTest.kt` 的 `ffiValAndBodiedFfiShareOneUsedList` 与
+`vectorsExampleKeepsExportedTable` 锁定带体 ffi 函数与 `ffi val` 登记进同一个 `llvm.used`，
+且链接后符号仍在产物里（`nm`）。
 
 ## 7.5 `Volatile[T]`：volatile 内存视图
 
