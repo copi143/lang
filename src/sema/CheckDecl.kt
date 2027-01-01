@@ -654,6 +654,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                     // (registerDecls 时 struct 字段尚未解析)。类型取已解析的
                     // semaParams——重新解析会丢掉 &[T, n] 的签名链接语境。
                     decl.params.forEachIndexed { i, p ->
+                        rejectFfiInoutParam(decl, p)
                         val t = decl.semaParams?.getOrNull(i) ?: SemaType.Error
                         if (t is SemaType.Struct && !ffiViewOk(t.name)) {
                             diagnostics.error(

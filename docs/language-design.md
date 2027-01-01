@@ -142,7 +142,7 @@ non-local），要共享请用 `act` 创建的盒（逃逸照常）。
 | `inout x: T`（值类型） | 可写绑定 | 可读写副本 | 事务性：失败回滚、成功写回 |
 | `x: 身份类型`（即 `val`） | 任意句柄 | 共享句柄 | 写入保留（共享对象已演化，不回滚） |
 
-`x: T` 等价于 `val x: T`（显式 `val` 前缀冗余时告警）；`var` 是函数内可重绑定的局部副本，不写回调用方；`inout` 要求实参为可写绑定（`var` 绑定或 `var`/`inout` 形参），成功提交、失败回滚。旧前缀 `rw` 已重命名为 `inout`（DSL 寄存器访问的 `rw` 不属于参数前缀）。
+`x: T` 等价于 `val x: T`（显式 `val` 前缀冗余时告警）；`var` 是函数内可重绑定的局部副本，不写回调用方；`inout` 要求实参为可写绑定（`var` 绑定或 `var`/`inout` 形参），成功提交、失败回滚。`inout` 只属于语言内函数：ffi 声明按 C ABI 传值，参数不能用 `inout`（`var` 前缀按值传入），需要 C 侧写回调用方变量时用指针类型 `&T` / `*T`（覆盖测试 `test/syntax/ParameterPrefixTest.kt`）。旧前缀 `rw` 已重命名为 `inout`（DSL 寄存器访问的 `rw` 不属于参数前缀）。
 
 ```lumos
 fun takesInout(inout x: Obj) -> i32 or Err { fail Err }

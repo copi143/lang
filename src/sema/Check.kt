@@ -565,6 +565,8 @@ class Check(
                     if (decl.color == Color.Def && p.kind != BindKind.Val) {
                         diagnostics.error(Category.Effect, p.span, "def 只接受 val 参数")
                     }
+                    // 带体 ffi 走 checkFun;无体声明在 checkDeclBody 注册签名处同一规则。
+                    if (decl.isFfi) rejectFfiInoutParam(decl, p)
                     val pty = resolveType(p.type)
                     contractParams += p to pty
                     // 身份类型的参数边界:只收 val——传递即共享;

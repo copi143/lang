@@ -170,3 +170,20 @@ internal fun Check.ffiTypeOkFor(decl: FunDecl, ty: SemaType, span: Span, isRetur
     }
     return false
 }
+
+/**
+ * ffi 声明的参数不能用 inout:ffi 按 C ABI 传值,inout 的「槽地址」ABI 是本地函数的约定。
+ * 此前 Check 放行,调用点却照 inout 实参规则传槽地址:整数参数与 ffi 签名类型不一致
+ * (LowCheck 内部错误),指针参数两边恰好都是 ptr——把槽地址(Obj**)静默传给 C
+ * (`atoi(inout s: string)` 对 "12" 返回 0)。带体与无体声明同一规则;需要 C 侧写回
+ * 调用方变量时用指针类型 &T / *T。
+ */
+internal fun Check.rejectFfiInoutParam(decl: FunDecl, p: Param) {
+    if (p.kind != BindKind.Inout) return
+    // JVM 绑定绑的是 Java 方法,不按 C ABI:另有「参数只收 val」的更具体规则(jvmBindingOf),不重复报。
+    if (!decl.hasBody && decl.annotations.any { it.name in JVM_BINDING_ANNOTATIONS }) return
+    diagnostics.error(
+        Category.Type, p.span,
+        "ffi 声明的参数不能用 inout（按 C ABI 传值；需要 C 侧写回时请用指针类型 &T / *T）",
+    )
+}

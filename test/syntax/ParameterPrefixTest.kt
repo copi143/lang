@@ -245,6 +245,24 @@ class ParameterPrefixTest : LumosTest() {
         """ compile "def 只接受 val 参数"
     }
 
+    // ffi 声明按 C ABI 传值:inout 的「槽地址」ABI 是本地函数的约定。此前 Check 放行——
+    // 整数参数调用时编译器崩溃(LowCheck: 期望 i32,实际 Ptr),指针参数编译通过,但传给 C 的是
+    // 槽地址(atoi(inout s: string) 对 "12" 返回 0)。带体与无体声明同一规则。
+    @Test
+    fun ffiDeclarationRejectsInoutParam() {
+        val decls = listOf(
+            "@normal ffi fun abs(inout x: i32) -> i32",
+            "@normal ffi fun atoi(inout s: string) -> i32",
+            "@normal ffi fun f(inout x: i32) -> i32 { return x + 1 }",
+        )
+        for (decl in decls) {
+            this run "$decl\nact main -> i32 { return 0 }" compile "ffi 声明的参数不能用 inout"
+        }
+        // 对照:var 前缀按值传入;本地函数的 inout 不受影响。
+        this run "@normal ffi fun abs(var x: i32) -> i32\nact main -> i32 { print(abs(-5)) ; return 0 }" expect "5\n"
+        this run "fun bump(inout x: i32) -> i32 { x = x + 1 ; return x }\nact main -> i32 { var v = 1 ; print(bump(v)) ; print(v) ; return 0 }" expect "2\n2\n"
+    }
+
     @Test
     fun defAcceptsValParam() = this run """
     def bump(val n: i32) -> i32 { return n + 1 }
