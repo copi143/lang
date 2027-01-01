@@ -235,6 +235,45 @@ internal fun Check.rejectPinnedEscape(value: StandardExpr?, span: Span, verb: St
     }
 }
 
+/** `x[]` 的 x 是否为 pin 作用域内的名字——pin 的指针视图解引用(与 nameExpr/lvalueType 把 pinned
+ *  名字改写为 &T 的判据是同一条)。ffi 指针、view 视图等别的 &T 来源不在此列。 */
+internal fun Check.isPinViewDeref(receiver: StandardExpr?): Boolean {
+    val n = unwrapGroup(receiver ?: return false) as? NameExpr ?: return false
+    // 写位的左值在到达各分支时尚未求值(名字的符号字段为空),与 rejectPinnedEscape 同样现场解析。
+    val s = n.symbol ?: lookupQuiet(n.name) ?: return false
+    return s in pinned && (s is LocalSymbol || s is ParamSymbol) &&
+        s.type !is SemaType.Addr && s.type !is SemaType.Ptr
+}
+
+/** pin 解引用的写位有下降实现的标量类型(整体写 `x[] = e`)。 */
+private fun pinViewScalar(t: SemaType): Boolean = t is SemaType.Bits || t == SemaType.Bool || t == SemaType.Char
+
+/**
+ * 经 pin 解引用的写位只支持标量整体写。`x[].f = e` 与 `x[][i] = e`(含复合赋值)此前在下降层
+ * 崩溃(「字段接收者不是 struct」「数组视图必须是定长」):Check 放行后,它们被当成盒内值元素
+ * 续写(`val t = x[]; t.f = e; x[] = t`),最后那步对 pin 指针的 struct 整体写出事。这里点名,
+ * 不让它们走到下降层。
+ */
+internal fun Check.rejectPinViewWriteThrough(receiver: LValue?, span: Span): Boolean {
+    val d = receiver as? DerefLValue ?: return false
+    if (!isPinViewDeref(d.expr)) return false
+    diagnostics.error(
+        Category.Unimplemented, span,
+        "暂不支持经 pin 解引用写字段或数组元素：pin 的解引用目前只支持标量整体写（x[] = e）与读出 struct",
+    )
+    return true
+}
+
+/** 经 pin 解引用整体替换非标量(`x[] = P#{…}`):编译通过但静默不生效,同样点名。 */
+internal fun Check.rejectPinViewBulkWrite(lv: DerefLValue, recv: SemaType): Boolean {
+    if (!isPinViewDeref(lv.expr) || recv !is SemaType.Ptr || pinViewScalar(recv.elem)) return false
+    diagnostics.error(
+        Category.Unimplemented, lv.span,
+        "暂不支持经 pin 解引用整体替换 ${TypeDisplay.type(recv.elem)}：pin 的解引用目前只支持标量整体写与读出 struct",
+    )
+    return true
+}
+
 /** 纯调用作为语句:仅当是 act、ffi fun 或带 inout 参数(写回有副作用)时放行。 */
 internal fun Check.checkUnusedCall(call: CallExpr) {
     val sym = when (val c = call.callee) {
@@ -299,6 +338,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
 
         is FieldLValue -> {
             if (rejectIndexUnderTail(target)) return
+            if (rejectPinViewWriteThrough(target.receiver, target.span)) return
             val recv = lvalueType(target.receiver) ?: return
             val fieldTy = fieldType(recv, target.field, target.span) ?: return
             if (!writable(target.receiver)) {
@@ -309,6 +349,7 @@ internal fun Check.checkParallelTarget(target: LValue, elemTy: SemaType) {
 
         is IndexLValue -> {
             if (rejectIndexUnderTail(target)) return
+            if (rejectPinViewWriteThrough(target.receiver, target.span)) return
             val recv = lvalueType(target.receiver) ?: return
             if (recv is SemaType.Ptr && recv.volatile) {
                 val targetType = volatileIndexType(recv, target.index, target.span, target)
@@ -488,6 +529,7 @@ internal fun Check.assign(stmt: AssignStmt) {
 
         is FieldLValue -> {
             if (rejectIndexUnderTail(t)) return
+            if (rejectPinViewWriteThrough(t.receiver, t.span)) return
             val recv = lvalueType(t.receiver) ?: return
             val fieldTy = fieldType(recv, t.field, t.span) ?: return
             if (identityType(recv)) {
@@ -521,6 +563,7 @@ internal fun Check.assign(stmt: AssignStmt) {
 
         is IndexLValue -> {
             if (rejectIndexUnderTail(t)) return
+            if (rejectPinViewWriteThrough(t.receiver, t.span)) return
             val recv = lvalueType(t.receiver) ?: return
             when (recv) {
                 is SemaType.Ptr if recv.volatile -> {
@@ -653,6 +696,7 @@ internal fun Check.assign(stmt: AssignStmt) {
                 )
                 expect(stmt.value.span, recv.elem, expr(stmt.value, expected = recv.elem))
             } else if (recv is SemaType.Ptr) {
+                if (rejectPinViewBulkWrite(t, recv)) return
                 if (recv.atomic) {
                     if (compoundOp != null) {
                         diagnostics.error(

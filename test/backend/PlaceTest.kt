@@ -108,6 +108,48 @@ class PlaceTest : LumosTest() {
         """ expect "12\n"
     }
 
+    // 经 pin 解引用的支持范围:标量读写、读出 struct(整体/字段/==)。其余组合此前在 Check 层
+    // 被放行,到下降层才出事——写字段/下标(含复合赋值)与读数组崩溃(「字段接收者不是 struct」
+    // 「数组视图必须是定长」),整体替换 struct 编译通过但静默不生效。现在点名「未实现」。
+    @Test
+    fun pinDerefUnsupportedFormsAreDiagnosticsNotCrashes() {
+        val structDecl = "struct P { a: i32, b: i32 }\n"
+        val rejected = listOf(
+            "act main -> i32 { var r = P#{ a: 1, b: 2 } ; pin q = r { q[].a = 5 } ; print(r.a) ; return 0 }" to
+                "暂不支持经 pin 解引用写字段或数组元素",
+            "act main -> i32 { var r = P#{ a: 1, b: 2 } ; pin q = r { q[].a += 5 } ; print(r.a) ; return 0 }" to
+                "暂不支持经 pin 解引用写字段或数组元素",
+            "act main -> i32 { var r = P#{ a: 1, b: 2 } ; pin q = r { q[] = P#{ a: 5, b: 6 } } ; print(r.a) ; return 0 }" to
+                "暂不支持经 pin 解引用整体替换 P",
+            "act main -> i32 { val xs = #[1] ; pin xs { xs[][0] = 5 } ; return 0 }" to
+                "暂不支持经 pin 解引用写字段或数组元素",
+            "act main -> i32 { val xs = #[1, 2] ; pin xs { print(xs[][1]) } ; return 0 }" to
+                "暂不支持经 pin 解引用读取数组",
+            "act main -> i32 { val xs = #[1, 2] ; pin xs { print(len(xs[])) } ; return 0 }" to
+                "暂不支持经 pin 解引用读取数组",
+        )
+        for ((src, expected) in rejected) {
+            this run (structDecl + src) compile expected
+        }
+        // 受支持的形态不变:读出 struct(字段/整体/==)与标量整体写。
+        this run """
+            struct P { a: i32, b: i32 }
+            act main() -> i32 {
+                var r = P#{ a: 1, b: 2 }
+                pin q = r {
+                    print(q[].a)
+                    val s = q[]
+                    print(s.b)
+                    print(if q[] == r { 1 } else { 0 })
+                }
+                var x: i32 = 1
+                pin x { x[] = 99 }
+                print(x)
+                return 0
+            }
+        """ expect "1\n2\n1\n99\n"
+    }
+
     @Test
     fun singleElemIndexBeyondZeroRejected() = this run """
         act main() -> i32 {

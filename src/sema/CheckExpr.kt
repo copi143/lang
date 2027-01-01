@@ -1134,7 +1134,15 @@ internal fun Check.derefExpr(expr: DerefExpr): SemaType {
     val recv = expr(expr.receiver)
     return when (recv) {
         is SemaType.Ptr -> {
-            if (recv.atomic) {
+            if (isPinViewDeref(expr.receiver) && recv.elem is SemaType.Array) {
+                // 经 pin 解引用读数组(len(xs[])、xs[][i]):此前 Check 放行,下降层按定长视图定址
+                // 而崩溃(「数组视图必须是定长」)。标量与 struct 的读出有下降实现。
+                diagnostics.error(
+                    Category.Unimplemented, expr.span,
+                    "暂不支持经 pin 解引用读取数组：pin 的解引用目前只支持标量读写与读出 struct",
+                )
+                SemaType.Error
+            } else if (recv.atomic) {
                 noteActEffect(
                     expr.span,
                     "fun 不能执行 Atomic load（原子访问具有实际访问与同步效果）",

@@ -165,7 +165,10 @@ act update(st: St) -> i32 or Err { st.xs[0] = 8 ; fail Err }
 - `pin x = expr { ... }`：`expr` 在外层语境求值一次，绑定为块级新局部 `x` 并同样冻结；`x` 的槽只在块内有效
 - `&x.field` 产生 `[U]`：仅在 `pin` 块内有效，**不可逃逸**出作用域
 - `pin` 期间禁止：对 `x` 赋值、传给 `inout` 参数、返回 `x`、经非局部退出带出、用 lambda 捕获 `x`（捕获是值快照，快照不是槽的当前值；逃逸出块的闭包握着已失效的槽——诊断均为「地址必须保持稳定」）
-- 覆盖测试 `test/backend/PlaceTest.kt`（`pinScalarDerefReadWrite`、`pinScalarIndexZeroIsDeref`、`lambdaCannotCapturePinnedSlot`）
+- 经 `x[]` 解引用的支持范围（第一版）：标量读写、读出 struct（整体读、字段读、`==`）；写字段/数组元素
+  （含复合赋值）、读数组、整体替换 struct 均点名「未实现」（它们此前被 Check 放行，到下降层才崩溃或静默不生效）
+- 覆盖测试 `test/backend/PlaceTest.kt`（`pinScalarDerefReadWrite`、`pinScalarIndexZeroIsDeref`、
+  `lambdaCannotCapturePinnedSlot`、`pinDerefUnsupportedFormsAreDiagnosticsNotCrashes`）
 
 ---
 
