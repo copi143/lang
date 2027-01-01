@@ -741,7 +741,17 @@ internal fun CoreToLow.FunctionLowering.lowerName(expr: CoreNameExpr): LV {
     }
     val result = builder.temp(type)
     builder.emit(LowLoad(result, slot, type))
-    if (expr.slotId != null && expr.slotId in headerlessBindings) markHeaderless(result)
+    if (expr.slotId != null && expr.slotId in headerlessBindings) {
+        markHeaderless(result)
+        // 无头绑定(raw 参数及其 Val 别名)是借来的裸 payload 指针:绑定时未接管、未 retain,
+        // 不能以 owned 身份流出——否则调用点把它当自有引用,调用后 rt_release 的是调用方的
+        // 栈槽(`val d = c; b(d)` 此前把调用方的字段当引用计数减一)。末次使用仍清空源槽。
+        if (expr.move) {
+            builder.emit(LowStore(slot, LowConstNull(type)))
+            movedSlots[slot] = builder.currentLabel()
+        }
+        return LV(result, false)
+    }
     if (expr.move) {
         // 末次使用：源槽清空，引用随之转移。
         builder.emit(LowStore(slot, LowConstNull(type)))

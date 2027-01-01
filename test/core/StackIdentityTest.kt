@@ -142,6 +142,55 @@ class StackIdentityTest : LumosTest() {
         this run src expect "7\n"
     }
 
+    // raw 参数的 Val 别名是借用:绑定时未 retain,作实参转发时不能以 owned 身份流出。
+    // 此前 lowerName 对末次使用的别名返回 owned,调用点在调用后 rt_release 的是调用方的
+    // 栈槽——标量字段被当引用计数减一(v=1 时减到 0 触发释放),MIXED identity 直接段错误。
+    @Test
+    fun identityAliasForwardedAsArgumentStaysBorrowed() {
+        val src = """
+            identity struct Cell { v: i32 }
+            fun twice(c: Cell) -> i32 { return c.v * 2 }
+            fun viaAlias(c: Cell) -> i32 { val d = c ; return twice(d) }
+            fun viaTwoAliases(c: Cell) -> i32 { val d = c ; val e = d ; return twice(e) }
+            fun aliasDropped(c: Cell) -> i32 { val d = c ; return twice(c) }
+            fun aliasThenParam(c: Cell) -> i32 { val d = c ; val e = twice(d) ; return e + c.v }
+            act main -> i32 {
+                val one = Cell#{ v: 1 }
+                print(viaAlias(one))
+                print(one.v)
+                val three = Cell#{ v: 3 }
+                print(viaTwoAliases(three))
+                print(three.v)
+                print(aliasDropped(three))
+                print(three.v)
+                print(aliasThenParam(three))
+                print(three.v)
+                return 0
+            }
+        """.trimIndent()
+        val ir = llvm(src)
+        val viaAlias = LlvmText.function(ir, "fn_viaAlias\$raw")
+        assertTrue("call void @rt_release" !in viaAlias, "无头版本里转发别名不应释放借用的指针:$viaAlias")
+        this run src expect "2\n1\n6\n3\n6\n3\n9\n3\n"
+
+        // MIXED identity(带对象字段):同一形态此前直接段错误。
+        val mixed = """
+            identity struct Tag { name: string, hits: i32 }
+            fun twiceTag(t: Tag) -> i32 { return t.hits * 2 }
+            fun viaAliasTag(t: Tag) -> i32 { val d = t ; return twiceTag(d) }
+            act main -> i32 {
+                val p = Tag#{ name: "x", hits: 3 }
+                print(viaAliasTag(p))
+                print(p.hits)
+                print(p.name)
+                return 0
+            }
+        """.trimIndent()
+        val mixedAlias = LlvmText.function(llvm(mixed), "fn_viaAliasTag\$raw")
+        assertTrue("call void @rt_release" !in mixedAlias, "无头版本里转发别名不应释放借用的指针:$mixedAlias")
+        this run mixed expect "6\n3\nx\n"
+    }
+
     @Test
     fun mixedIdentityPassedToFunctionUsesHeaderlessLayout() {
         val src = """
