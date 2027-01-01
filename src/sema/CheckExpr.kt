@@ -698,8 +698,20 @@ internal fun Check.warnRedundantParen(expr: GroupExpr) {
 
 /** 元组构造 (e1, ..., eN) / (x: e1, y: e2, ...):元素即字段边界(伪整型按梯子凝固),合成匿名/命名 struct。 */
 internal fun Check.tupleExpr(expr: TupleExpr, expected: SemaType?): SemaType {
-    val fields = expr.elements.map { fe ->
-        var t = expr(fe.expr)
+    // 期望是同元数的元组时逐位下推:Bits 期望传给元素——无后缀字面量与伪整数表达式按期望物化
+    // (expr 入口的「伪类型 × 具体期望」收口),与标量位置 `val x: f32 = 1.0` 同律;此前元素不带
+    // 期望检查,`(1.0, 2.0)` 在 (f32, f32) 位被定成 f64、`(1, 2)` 在 (i64, i64) 位被定成 i32。
+    // 元组期望只传给元组字面量元素(递归到内层字面量);其余类型的期望不改变元素定型。
+    val expectedElems = (expected as? SemaType.Struct)?.name?.let { Tuples.elements(it) }
+        ?.takeIf { it.size == expr.elements.size }
+    val fields = expr.elements.mapIndexed { i, fe ->
+        val exp = expectedElems?.getOrNull(i)
+        val elemExpected = when {
+            exp is SemaType.Bits -> exp
+            exp is SemaType.Struct && Tuples.isTupleName(exp.name) && unwrapGroup(fe.expr) is TupleExpr -> exp
+            else -> null
+        }
+        var t = expr(fe.expr, expected = elemExpected)
         if (t is SemaType.PseudoInt) {
             t = settlePseudo(t) { target -> materializeExpr(fe.expr, target) }
             fe.expr.type = t
@@ -722,7 +734,15 @@ internal fun Check.tupleExpr(expr: TupleExpr, expected: SemaType?): SemaType {
     }
     expected?.let { e ->
         if (e is SemaType.Struct && Tuples.isTupleName(e.name)) {
-            expect(expr.span, e, SemaType.Struct(tupleStruct(fields, expr.span)))
+            // 元素已点名:外层按 Error 容忍通道处理,不再叠一条整体不匹配。
+            if (fields.any { it.type == SemaType.Error }) return SemaType.Error
+            val actual = SemaType.Struct(tupleStruct(fields, expr.span))
+            if (e != actual) {
+                // 点名后凝固为 Error:绑定/实参/return/赋值位随后的 expect 走 Error 容忍通道,同一
+                // 不匹配只报一次(此前内外各报一次);解构位没有外层 expect,仍由这里兜底。
+                expect(expr.span, e, actual)
+                return SemaType.Error
+            }
         }
     }
     expr.typeName = tupleStruct(fields, expr.span)

@@ -1253,8 +1253,6 @@ class Desugar(
         } else if (lumos.sema.Tuples.isTuple(expr.type)) {
             // 元组逐元素提升:Check 已定型并校验(元数/广播/移位/比较掩码规则);此处按
             // 结果元素型装配——元组侧逐位字段读,标量侧整用(广播)。
-            val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
-            val name = (expr.type as SemaType.Struct).name
             val lCore = expr(expr.left, functionFrame, lambdaFrame)
             val rCore = expr(expr.right, functionFrame, lambdaFrame)
             val lIsTup = lumos.sema.Tuples.isTuple(expr.left.type)
@@ -1268,30 +1266,10 @@ class Desugar(
                 lumos.sema.Tuples.elements((expr.right.type as SemaType.Struct).name)
             } else null
 
-            /** 非原子操作数先求值一次；否则同一调用会被复制到每个 lane，副作用也随之重复。 */
-            fun share(core: CoreExpr, ty: SemaType, side: String): Pair<List<CoreStmt>, CoreExpr> {
-                if (core.isAtomicAnf()) return emptyList<CoreStmt>() to core
-                val tmpName = "<tuple-$side@${expr.span}>"
-                val bind = CoreBindStmt(BindKind.Val, tmpName, core, expr.span)
-                val ref = CoreNameExpr(
-                    tmpName,
-                    lumos.ast.LocalSymbol(tmpName, ty, BindKind.Val),
-                    ty,
-                    span = expr.span,
-                )
-                return listOf(bind) to ref
-            }
-            val (lPre, lShared) = share(lCore, expr.left.type, "l")
-            val (rPre, rShared) = share(rCore, expr.right.type, "r")
-            val result = CoreNewExpr(
-                name,
-                elems.indices.map { i ->
-                    val li = if (lIsTup) CoreFieldExpr(lShared, "v${i + 1}", lInputElems!![i], expr.span) else lShared
-                    val ri = if (rIsTup) CoreFieldExpr(rShared, "v${i + 1}", rInputElems!![i], expr.span) else rShared
-                    "v${i + 1}" to CoreBinaryExpr(expr.op, li, ri, elems[i], expr.span)
-                },
-                expr.type,
-                expr.span,
+            val (lPre, lShared) = shareTupleOperand(lCore, expr.left.type, "l", expr.span)
+            val (rPre, rShared) = shareTupleOperand(rCore, expr.right.type, "r", expr.span)
+            val result = tupleLiftBinary(
+                expr.op, lShared, rShared, expr.type as SemaType.Struct, lInputElems, rInputElems, expr.span,
             )
             val pre = lPre + rPre
             if (pre.isEmpty()) result else CoreBlockExpr(
@@ -1310,13 +1288,14 @@ class Desugar(
         }
 
         is UnaryMinus -> if (lumos.sema.Tuples.isTuple(expr.type)) {
-            val elems = lumos.sema.Tuples.elements((expr.type as SemaType.Struct).name) ?: emptyList()
-            val inner = expr(expr.inner, functionFrame, lambdaFrame)
-            CoreNewExpr(
-                (expr.type as SemaType.Struct).name,
-                elems.indices.map { i ->
-                    "v${i + 1}" to CoreUnaryMinus(CoreFieldExpr(inner, "v${i + 1}", elems[i], expr.span), elems[i], expr.span)
-                },
+            // 操作数先求值一次(与二元路径同律):此前每个 lane 各读一遍操作数表达式,
+            // `-pair()` 这类调用被执行两次,副作用也随之重复。
+            val (pre, inner) = shareTupleOperand(
+                expr(expr.inner, functionFrame, lambdaFrame), expr.inner.type, "inner", expr.span,
+            )
+            val result = tupleUnaryMinus(inner, expr.type as SemaType.Struct, expr.span)
+            if (pre.isEmpty()) result else CoreBlockExpr(
+                CoreBlock(pre + CoreExprStmt(result, expr.span), expr.span),
                 expr.type,
                 expr.span,
             )
@@ -1609,6 +1588,76 @@ class Desugar(
                 ?: error("去糖: & 的操作数不是已解析的函数符号(Check 应先点名)")
             CoreFnAddrExpr(sym.name, expr.type ?: SemaType.Addr(sym.type), expr.span)
         }
+    }
+
+    /** 元组逐元素提升的操作数共享:非原子操作数先求值一次(绑到临时名);否则同一调用会被复制到
+     *  每个 lane,副作用也随之重复。 */
+    private fun shareTupleOperand(core: CoreExpr, ty: SemaType, side: String, span: Span): Pair<List<CoreStmt>, CoreExpr> {
+        if (core.isAtomicAnf()) return emptyList<CoreStmt>() to core
+        val tmpName = "<tuple-$side@$span>"
+        val bind = CoreBindStmt(BindKind.Val, tmpName, core, span)
+        val ref = CoreNameExpr(
+            tmpName,
+            lumos.ast.LocalSymbol(tmpName, ty, BindKind.Val),
+            ty,
+            span = span,
+        )
+        return listOf(bind) to ref
+    }
+
+    private fun tupleElemsOf(ty: SemaType?): List<SemaType>? =
+        (ty as? SemaType.Struct)?.name?.let { lumos.sema.Tuples.elements(it) }
+
+    /**
+     * 元组逐元素提升的按位装配:元组侧逐位字段读,标量侧整用(广播);[lIn]/[rIn] 为 null
+     * 表示该侧是广播的标量。lane 仍是元组时递归——Check.liftTupleBinary 逐位重新定型,嵌套
+     * 元组同样逐元素提升;此前这里只展开一层,嵌套元组的运算在 sema 放行、下降成操作数为
+     * 元组的 CoreBinaryExpr,到 LowCheck 才以内部错误现形。
+     */
+    private fun tupleLiftBinary(
+        op: BinOp,
+        l: CoreExpr,
+        r: CoreExpr,
+        out: SemaType.Struct,
+        lIn: List<SemaType>?,
+        rIn: List<SemaType>?,
+        span: Span,
+    ): CoreExpr {
+        val elems = lumos.sema.Tuples.elements(out.name) ?: emptyList()
+        return CoreNewExpr(
+            out.name,
+            elems.mapIndexed { i, outTy ->
+                val li = if (lIn != null) CoreFieldExpr(l, "v${i + 1}", lIn[i], span) else l
+                val ri = if (rIn != null) CoreFieldExpr(r, "v${i + 1}", rIn[i], span) else r
+                val lane = (outTy as? SemaType.Struct)
+                    ?.takeIf { lumos.sema.Tuples.isTupleName(it.name) }
+                    ?.let { nested ->
+                        tupleLiftBinary(op, li, ri, nested, tupleElemsOf(lIn?.getOrNull(i)), tupleElemsOf(rIn?.getOrNull(i)), span)
+                    }
+                    ?: CoreBinaryExpr(op, li, ri, outTy, span)
+                "v${i + 1}" to lane
+            },
+            out,
+            span,
+        )
+    }
+
+    /** 元组逐元素取负的按位装配;lane 仍是元组时递归(同 [tupleLiftBinary])。 */
+    private fun tupleUnaryMinus(inner: CoreExpr, out: SemaType.Struct, span: Span): CoreExpr {
+        val elems = lumos.sema.Tuples.elements(out.name) ?: emptyList()
+        return CoreNewExpr(
+            out.name,
+            elems.mapIndexed { i, outTy ->
+                val field = CoreFieldExpr(inner, "v${i + 1}", outTy, span)
+                val lane = (outTy as? SemaType.Struct)
+                    ?.takeIf { lumos.sema.Tuples.isTupleName(it.name) }
+                    ?.let { nested -> tupleUnaryMinus(field, nested, span) }
+                    ?: CoreUnaryMinus(field, outTy, span)
+                "v${i + 1}" to lane
+            },
+            out,
+            span,
+        )
     }
 
     /**
