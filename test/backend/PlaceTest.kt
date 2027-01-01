@@ -150,6 +150,45 @@ class PlaceTest : LumosTest() {
         """ expect "1\n2\n1\n99\n"
     }
 
+    // pin 作用域遇到「待物化」的伪整数。pin x = e { … } 会把初值物化,但块值没传期望:裸整数
+    // 字面量作块值时停在伪整数,落进「该位置的整数值无法物化为」。pin 已有的名字时不看它的类型
+    // 是否已物化:`var x = 1; pin x { x[] = 99 }` 读 x[] 报同样的误报,写是 Desugar 内部错误。
+    // 现在 pin/with 块的值与普通块同律物化;钉住已有名字前先按值域梯子物化它。
+    @Test
+    fun pinScopeSettlesPendingIntegers() {
+        this run """
+        act main() -> i32 {
+            val v = pin x = 42 { 0 }
+            val w = pin x = 42 { x[] + 1 }
+            val u = run { 0 }
+            print(v)
+            print(w)
+            print(u)
+            return 0
+        }
+        """ expect "0\n43\n0\n"
+        this run """
+        act main() -> i32 {
+            var x = 1
+            pin x { x[] = 99 }
+            print(x)
+            val y = 42
+            pin y { print(y[]) }
+            var z = 3000000000
+            pin z { print(z[]) }
+            var n = 3
+            val acc = pin n {
+                var i = 0
+                var t = 0
+                while i < n[] { t = t + i ; i = i + 1 }
+                t
+            }
+            print(acc)
+            return 0
+        }
+        """ expect "99\n42\n3000000000\n3\n"
+    }
+
     @Test
     fun singleElemIndexBeyondZeroRejected() = this run """
         act main() -> i32 {

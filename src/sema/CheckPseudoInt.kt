@@ -73,19 +73,11 @@ internal fun Check.materializeExpr(e: StandardExpr, target: SemaType.Bits) {
         }
 
         // 块表达式(match 臂结果块/or 右侧块等绑定块):凝固块尾表达式(尾即值)。
-        is BlockExpr -> {
-            val tail = e.block.stmts.lastOrNull() as? ExprStmt
-            if (tail != null) {
-                materializeExpr(tail.expr, target)
-                e.type = target
-            } else {
-                // 空块的值是 Unit,非伪类型——物化请求本身即内部不变量破坏。
-                diagnostics.error(
-                    Category.Type, e.span,
-                    "该位置的整数值无法物化为 ${typeNameOf(target)}",
-                )
-            }
-        }
+        is BlockExpr -> materializeBlockTail(e.block, e, target)
+        // pin / with 块的值是尾表达式,与普通块同律——此前没有分支,`val v = pin x = 42 { 0 }`
+        // 的块值停在伪整数,落进「该位置的整数值无法物化为」。
+        is PinExpr -> materializeBlockTail(e.body, e, target)
+        is WithEnvExpr -> materializeBlockTail(e.body, e, target)
 
         else -> diagnostics.error(
             Category.Type, e.span,
@@ -163,6 +155,33 @@ internal fun Check.materializePending() {
         } ?: (sym.type as? SemaType.Bits) ?: continue
         materializeExpr(e, target)
     }
+}
+
+/** 块值(尾表达式)按 target 物化(BlockExpr / pin / with 共用);空块的值是 Unit,非伪类型——
+ *  物化请求本身即内部不变量破坏。 */
+internal fun Check.materializeBlockTail(b: Block, owner: StandardExpr, target: SemaType.Bits) {
+    val tail = b.stmts.lastOrNull() as? ExprStmt
+    if (tail != null) {
+        materializeExpr(tail.expr, target)
+        owner.type = target
+    } else {
+        diagnostics.error(
+            Category.Type, owner.span,
+            "该位置的整数值无法物化为 ${typeNameOf(target)}",
+        )
+    }
+}
+
+/** 把一个仍在待物化表里的绑定按值域梯子物化:需要具体宽度的位置提前调用,不等函数末尾。
+ *  pin 已有的名字时用到——pin 内它被改写为 &T,解引用与指针写都要具体宽度;此前一路带到
+ *  Desugar 才以内部错误现形(读 x[] 报「无法物化」)。返回物化后的类型;无需物化返回 null。 */
+internal fun Check.settlePendingInt(sym: Symbol): SemaType? {
+    val p = sym.type as? SemaType.PseudoInt ?: return null
+    val e = pendingInts.remove(sym) ?: return null
+    val target = ladderOf(p.value, p.sign)
+    (sym as? LocalSymbol)?.type = target
+    materializeExpr(e, target)
+    return target
 }
 
 /** 块值(尾表达式)按 target 物化:if/match 的伪类型分支统一时用。 */

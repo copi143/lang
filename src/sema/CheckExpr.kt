@@ -2342,6 +2342,8 @@ internal fun Check.pinExpr(expr: PinExpr): SemaType {
         }
     }
     // 进入 pin 作用域：标记 x 为 pinned，检查块体；pin 期间可能经指针改写，立即断开别名并失效其值域。
+    // 被 pin 的名字若是尚未物化的伪整数,先按值域梯子物化(见 settlePendingInt)。
+    settlePendingInt(sym)
     invalidatePinnedSymbol(sym)
     pinned += sym
     // pin 即取址(&x.field 可经指针写):保守记为"被写",豁免 var-never-written 误报
