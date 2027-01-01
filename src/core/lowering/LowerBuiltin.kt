@@ -312,23 +312,29 @@ private fun CoreToLow.FunctionLowering.lowerConcat(args: List<CoreExpr>): LV {
     return LV(r, true)
 }
 
-/** push(a, x):拷贝追加返回新数组;对象元素入槽 retain,标量暂存栈槽后整体拷入。 */
-private fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>): LV {
+/** push(a, x):拷贝追加返回新数组;对象元素入槽 retain,标量暂存栈槽后整体拷入。
+ *  a 是 owned（临时/末次使用）或调用方确认旧数组随赋值覆盖不再被观察时走消费版
+ *  （rt_*_push_consume）：唯一堆数组原地几何扩容，共享时克隆并释放旧引用。 */
+internal fun CoreToLow.FunctionLowering.lowerPush(args: List<CoreExpr>, consumeFirst: Boolean = false): LV {
     val a = lowerExpr(args[0])
     val elem = (args[0].type as SemaType.Array).elem
     val elemTy = ctx.lowTypeOf(elem)
     val r = builder.temp(LowType.Ptr(elemTy))
+    val consume = consumeFirst || a.owned
     if (ctx.isObjElem(elem)) {
         val v = lowerExpr(args[1])
-        callRt(r, "rt_push_obj", listOf(a.value, v.value))
+        callRt(r, if (consume) "rt_push_obj_consume" else "rt_push_obj", listOf(a.value, v.value))
         if (v.owned) release(v.value, objPtr)
     } else {
         val v = lowerExpr(args[1]).value
         val cell = builder.alloca(elemTy, "push.cell")
         builder.emit(LowStore(cell, v))
-        callRt(r, "rt_push_scalar", listOf(a.value, cell, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)))
+        callRt(
+            r,
+            if (consume) "rt_push_scalar_consume" else "rt_push_scalar",
+            listOf(a.value, cell, LowConstInt(ctx.arrayElemBytes(elem).toLong(), LowI32)),
+        )
     }
-    if (a.owned) release(a.value, objPtr)
     return LV(r, true)
 }
 

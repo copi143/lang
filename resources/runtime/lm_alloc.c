@@ -156,6 +156,13 @@ void *lm_realloc(void *p, size_t size) {
     return q;
 }
 
+size_t lm_usable_size(void *p) {
+    if (p == NULL) return 0;
+    LmArena *owner = lm_owner(p);
+    if (owner == NULL) __builtin_trap(); /* 外来指针 */
+    return tlsf_usable_size(p);
+}
+
 void lm_free(void *p) {
     if (p == NULL) return;
     LmArena *owner = lm_owner(p);

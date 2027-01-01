@@ -1,6 +1,8 @@
 package lumos.core.passes
 
 import lumos.ast.BinOp
+import lumos.ast.BuiltinSymbol
+import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.shared.diag.Span
 
@@ -48,7 +50,53 @@ class Anf(program: CoreProgram) : CoreRewrite(program) {
             pre + lowered
         }
 
+        is CoreAssignStmt -> selfPushCall(stmt)?.let { call ->
+            rewriteSelfPushAssign(stmt, call)
+        } ?: super.rewriteStmt(stmt)
+
         else -> super.rewriteStmt(stmt)
+    }
+
+    /** x = push(x, elem) / x.push(elem)：保留赋值右值的调用形态，避免拆成
+     *  bind+assign 后丢失“旧数组随覆盖被消费”的识别位（CoreToLow 据此走
+     *  rt_push_*_consume 原地追加）。只匹配目标与首实参为同一绑定、动态数组。 */
+    private fun selfPushCall(stmt: CoreAssignStmt): CoreCallExpr? {
+        val target = stmt.target as? CoreNameLValue ?: return null
+        val call = stmt.value as? CoreCallExpr ?: return null
+        val first = when (val callee = call.callee) {
+            is CoreNameExpr -> {
+                if (callee.name != "push" || callee.symbol !is BuiltinSymbol || call.args.size != 2) return null
+                call.args[0]
+            }
+
+            is CoreFieldExpr -> {
+                if (callee.field != "push" || call.args.size != 1) return null
+                callee.receiver
+            }
+
+            else -> return null
+        } as? CoreNameExpr ?: return null
+        if (first.name != target.name) return null
+        if (target.symbol == null || first.symbol != target.symbol) return null
+        val ty = call.type as? SemaType.Array ?: return null
+        if (ty.size != null) return null
+        return call
+    }
+
+    private fun rewriteSelfPushAssign(stmt: CoreAssignStmt, call: CoreCallExpr): List<CoreStmt> {
+        val (targetPre, target) = rewriteLValue(stmt.target)
+        val (calleePre, callee) = when (val c = call.callee) {
+            is CoreFieldExpr -> {
+                val (pre, receiver) = atomic(c.receiver)
+                pre to CoreFieldExpr(receiver, c.field, c.type, c.span)
+            }
+
+            else -> atomic(call.callee)
+        }
+        val (argsPre, args) = atomicAll(call.args)
+        return targetPre + calleePre + argsPre + listOf(
+            stmt.copy(target = target, value = call.copy(callee = callee, args = args)),
+        )
     }
 
     /**

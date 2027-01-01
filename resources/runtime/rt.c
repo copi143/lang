@@ -647,6 +647,84 @@ Obj *rt_push_obj(Obj *a, Obj *v) {
     return o;
 }
 
+/* 消费式追加：调用方把 a 的引用交给本函数，返回新的唯一引用。
+   唯一堆数组原地复用/几何扩容（lm_usable_size 读取分配器实际容量），
+   共享对象克隆后释放旧引用——值语义不变，只有调用方确认旧数组不再被
+   观察（移动实参或 x = push(x, ...) 赋值覆盖）时才允许走这里。
+   对象数组在 32 位目标上沿用非消费路径（槽宽约定见 slot_ptr）。 */
+Obj *rt_push_scalar_consume(Obj *a, const void *elem, int32_t elem_size) {
+    if (!a) die("null obj");
+    if (elem_size <= 0) die("bad elem size");
+    int32_t n = a->payload_size / elem_size;
+    if (n == INT32_MAX) die("array too large");
+    int32_t new_n = n + 1;
+    size_t new_bytes = (size_t)new_n * (size_t)elem_size;
+    if (new_bytes > INT32_MAX) die("array too large");
+    const char *ep = (const char *)elem;
+    const char *abeg = (const char *)a;
+    const char *aend = abeg + sizeof(Obj) + (size_t)a->payload_size;
+    int elem_in_a = ep >= abeg && ep < aend;
+    if (a->rc == 1 && !elem_in_a) {
+        size_t need = sizeof(Obj) + new_bytes;
+        if (lm_usable_size(a) < need) {
+            size_t cap = (size_t)new_n * 2;
+            if (cap > (size_t)INT32_MAX / (size_t)elem_size) cap = (size_t)new_n;
+            Obj *q = lm_realloc(a, sizeof(Obj) + cap * (size_t)elem_size);
+            if (!q) die("oom");
+            a = q;
+        }
+        memcpy(a->payload + (size_t)n * (size_t)elem_size, elem, (size_t)elem_size);
+        a->payload_size = (int32_t)new_bytes;
+        return a;
+    }
+    Obj *o = rt_new_array(new_n, elem_size);
+    memcpy(o->payload, a->payload, (size_t)a->payload_size);
+    memcpy(o->payload + a->payload_size, elem, (size_t)elem_size);
+    rt_release(a);
+    return o;
+}
+
+Obj *rt_push_obj_consume(Obj *a, Obj *v) {
+    if (!a) die("null obj");
+#if UINTPTR_MAX <= 0xFFFFFFFFu
+    Obj *o = rt_push_obj(a, v);
+    rt_release(a);
+    return o;
+#else
+    int32_t n = a->payload_size / (int32_t)sizeof(Obj *);
+    if (n == INT32_MAX / (int32_t)sizeof(Obj *)) die("array too large");
+    int32_t new_n = n + 1;
+    size_t new_bytes = (size_t)new_n * sizeof(Obj *);
+    if (new_bytes > INT32_MAX) die("array too large");
+    if (a->rc == 1 && v != a) {
+        size_t need = sizeof(Obj) + new_bytes;
+        if (lm_usable_size(a) < need) {
+            size_t cap = (size_t)new_n * 2;
+            if (cap > (size_t)INT32_MAX / sizeof(Obj *)) cap = (size_t)new_n;
+            Obj *q = lm_realloc(a, sizeof(Obj) + cap * sizeof(Obj *));
+            if (!q) die("oom");
+            a = q;
+        }
+        rt_retain(v);
+        memcpy(a->payload + (size_t)n * sizeof(Obj *), &v, sizeof(Obj *));
+        a->payload_size = (int32_t)new_bytes;
+        return a;
+    }
+    Obj *o = rt_new_obj_array(new_n);
+    Obj **fa = (Obj **)a->payload;
+    Obj **fo = (Obj **)o->payload;
+    for (int32_t i = 0; i < n; i++) {
+        Obj *x = fa[i];
+        rt_retain(x);
+        fo[i] = x;
+    }
+    rt_retain(v);
+    fo[n] = v;
+    rt_release(a);
+    return o;
+#endif
+}
+
 
 /* 严格十进制整数解析:整串必须是 [+-]?[0-9]+ 且落在 i32 域内。
  * 出参写值,返回 1 成功 / 0 失败。 */

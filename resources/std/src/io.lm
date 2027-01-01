@@ -55,10 +55,11 @@ use sys = "sys.lm"
         val addr = allocPage() or fail
         val n = sys.read(fd, addr, limit to u64) or fail
         val p = (addr bitcast *u8) bitcast &[u8, 4096]
-        var out: [i32] = array(0)
+        val count = n to i32
+        var out: [i32] = array(count)
         var i = 0
-        while i < (n to i32) {
-            out = push(out, p[i] as i32)
+        while i < count {
+            out[i] = p[i] as i32
             i += 1
         }
         freePage(addr) or fail

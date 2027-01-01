@@ -267,6 +267,40 @@ class StdTest {
     }
 
     @Test
+    fun bundledStdTextUtf8SplitAndLines() {
+        val d = project(
+            Manifest.FILE_NAME to "src = \"app\"\n[deps]\nstd = \"default\"\n",
+            "app/main.lm" to """
+                use ::std.text
+                act main -> i32 {
+                    val p = text.split("中,文,中", ",")
+                    print(len(p))
+                    print(p[0])
+                    print(p[1])
+                    print(p[2])
+                    val q = text.split("中文分隔文", "分隔")
+                    print(len(q))
+                    print(q[0])
+                    print(q[1])
+                    val e = text.split("中文", "")
+                    print(len(e))
+                    print(e[0])
+                    val l = text.lines("中\r\n文\n\n")
+                    print(len(l))
+                    print(l[0])
+                    print(l[1])
+                    print(len(l[2]))
+                    return 0
+                }
+            """.trimIndent() + "\n",
+        )
+        assertEquals(
+            "3\n中\n文\n中\n2\n中文\n文\n1\n中文\n3\n中\n文\n0\n",
+            runManifest(loadManifest(d), d),
+        )
+    }
+
+    @Test
     fun bundledStdIoFsTime() {
         val d = project(
             Manifest.FILE_NAME to "src = \"app\"\n[deps]\nstd = \"default\"\n",

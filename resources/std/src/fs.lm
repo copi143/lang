@@ -118,11 +118,11 @@ use io = "io.lm"
         val addr = allocPage() or fail
         val n = sys.getcwd(addr, 4096) or fail
         val p = (addr bitcast *u8) bitcast &[u8, 4096]
-        var out: [i32] = array(0)
         val count = if n > 0'u64 { (n - 1'u64) to i32 } else { 0 }
+        var out: [i32] = array(count)
         var i = 0
         while i < count {
-            out = push(out, p[i] as i32)
+            out[i] = p[i] as i32
             i += 1
         }
         sys.munmap(addr, 4096) or fail

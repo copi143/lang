@@ -28,39 +28,69 @@ pub fun trim_end(s: string) -> string {
     return substr(s, 0, e)
 }
 
-pub fun split(s: string, sep: string) -> [string] {
-    var out: [string] = array(0)
-    if len(sep) == 0 {
-        return push(out, s)
+prv fun bytesMatch(xs: [i32], at: i32, pat: [i32], m: i32) -> bool {
+    var j = 0
+    while j < m {
+        if xs[at + j] != pat[j] {
+            return false
+        }
+        j += 1
     }
-    var start = 0
+    return true
+}
+
+pub fun split(s: string, sep: string) -> [string] {
+    if len(sep) == 0 {
+        var one: [string] = array(1)
+        one[0] = s
+        return one
+    }
+    // 按 UTF-8 字节匹配再构造结果：避免每字符 substr 分配，也避免 push
+    // 的逐次整数组拷贝（UTF-8 自同步保证字节匹配与码点匹配一致）。
+    val xs = bytes(s)
+    val pat = bytes(sep)
+    val n = len(xs)
+    val m = len(pat)
+    var count = 1
     var i = 0
-    while i <= len(s) - len(sep) {
-        if substr(s, i, len(sep)) == sep {
-            out = push(out, substr(s, start, i - start))
-            i += len(sep)
+    while i <= n - m {
+        if bytesMatch(xs, i, pat, m) {
+            count += 1
+            i += m
+        } else {
+            i += 1
+        }
+    }
+    var out: [string] = array(count)
+    var start = 0
+    var k = 0
+    i = 0
+    while i <= n - m {
+        if bytesMatch(xs, i, pat, m) {
+            out[k] = str(slice(xs, start, i - start))
+            k += 1
+            i += m
             start = i
         } else {
             i += 1
         }
     }
-    out = push(out, substr(s, start, len(s) - start))
+    out[k] = str(slice(xs, start, n - start))
     return out
 }
 
 pub fun lines(s: string) -> [string] {
     val parts = split(s, "\n")
-    var out: [string] = array(0)
+    val n = len(parts)
+    val count = if n > 0 && parts[n - 1] == "" { n - 1 } else { n }
+    var out: [string] = array(count)
     var i = 0
-    while i < len(parts) {
-        if i == len(parts) - 1 && parts[i] == "" {
-            break
-        }
+    while i < count {
         var line = parts[i]
         if len(line) > 0 && line[len(line) - 1] == \'0D {
             line = substr(line, 0, len(line) - 1)
         }
-        out = push(out, line)
+        out[i] = line
         i += 1
     }
     return out

@@ -1,6 +1,8 @@
 package lumos
 
+import lumos.entry.Compiler
 import kotlin.test.Test
+import kotlin.test.assertTrue
 
 /**
  * 数值与集合内建:abs / min / max(同型数值，无符比较按无符语义)、
@@ -145,6 +147,81 @@ class BuiltinOpsTest : LumosTest() {
         this run "act main -> i32 { val x = min(1, 2'i64) ; return 0 }" compile "同一数值类型"
         this run "act main -> i32 { val x = abs(\"s\") ; return 0 }" compile "abs 只支持数值类型"
         this run "act main -> i32 { val x = concat(#[1], #[\"a\"]) ; return 0 }" compile "同一元素类型"
+    }
+
+    // push 消费式追加：x = push(x, e) / x = x.push(e) 原地扩容或共享时克隆，
+    // 值语义（别名不受影响、元素引用计数正确）与容量增长都要保持。
+    @Test
+    fun selfPushConsumesAndPreservesValueSemantics() = this run """
+    struct P {
+        x: i32,
+    }
+    act main -> i32 {
+        var a = #[1, 2]
+        val b = a
+        a = push(a, 3)
+        a = a.push(4)
+        print(len(a))
+        print(a[3])
+        print(len(b))
+        print(b[1])
+
+        var xs: [string] = #["x"]
+        val ys = xs
+        xs = push(xs, "y")
+        xs = xs.push("z")
+        print(len(xs))
+        print(xs[2])
+        print(len(ys))
+        print(ys[0])
+
+        var zs = #["a"]
+        zs = push(zs, zs[0])
+        print(len(zs))
+        print(zs[1])
+
+        var q = #[10, 20]
+        q = push(q, len(q))
+        print(q[2])
+
+        var nums: [i32] = array(0)
+        var i = 0
+        while i < 1000 {
+            nums = push(nums, i)
+            i += 1
+        }
+        print(len(nums))
+        print(nums[0])
+        print(nums[999])
+
+        var ps: [P] = array(0)
+        i = 0
+        while i < 200 {
+            ps = push(ps, P#{ x: i })
+            i += 1
+        }
+        print(len(ps))
+        print(ps[199].x)
+        return 0
+    }
+    """ expect "4\n4\n2\n2\n3\nz\n1\nx\n2\na\n2\n1000\n0\n999\n200\n199\n"
+
+    @Test
+    fun selfPushLowersToConsumeRuntime() {
+        val ir = Compiler().emitLlvm(
+            """
+            act main -> i32 {
+                var a = #[1, 2]
+                a = push(a, 3)
+                var s: [string] = #["x"]
+                s = push(s, "y")
+                return 0
+            }
+            """.trimIndent(),
+            "test.lm",
+        )
+        assertTrue("@rt_push_scalar_consume" in ir, ir)
+        assertTrue("@rt_push_obj_consume" in ir, ir)
     }
 
     // 回归(URem/UDiv):无符号 % / 必须走 LLVM URem/UDiv;

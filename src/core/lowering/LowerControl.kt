@@ -6,6 +6,7 @@ package lumos.core.lowering
  * LowerNonLocal.kt。程序级状态经 `ctx` 访问。
  */
 
+import lumos.ast.BuiltinSymbol
 import lumos.ast.SemaType
 import lumos.ast.core.*
 import lumos.ast.low.*
@@ -131,10 +132,41 @@ internal fun CoreToLow.FunctionLowering.lowerAssignStmt(stmt: CoreAssignStmt) {
     }
 }
 
+/** x = push(x, elem) 形态识别：目标与首实参是同一绑定，数组为动态数组。 */
+private fun pushAssignArgs(t: CoreNameLValue, value: CoreExpr): List<CoreExpr>? {
+    if (value !is CoreCallExpr) return null
+    val args = when (val callee = value.callee) {
+        is CoreNameExpr -> if (callee.name == "push" && callee.symbol is BuiltinSymbol && value.args.size == 2) {
+            value.args
+        } else {
+            null
+        }
+        is CoreFieldExpr -> if (callee.field == "push" && value.args.size == 1) {
+            listOf(callee.receiver) + value.args
+        } else {
+            null
+        }
+        else -> null
+    } ?: return null
+    val first = args[0] as? CoreNameExpr ?: return null
+    if (first.slotId == null || first.slotId != t.slotId) return null
+    val ty = value.type as? SemaType.Array ?: return null
+    if (ty.size != null) return null
+    return args
+}
+
 /** 名字赋值:对象是值语义覆盖(先 retain 新值再释放旧引用,自赋值安全);Result 逐臂释放/保留。 */
 private fun CoreToLow.FunctionLowering.assignName(t: CoreNameLValue, stmt: CoreAssignStmt) {
     val slot = slots[t.bindingSlot()]
         ?: error("CoreToLow: 未知赋值目标 ${t.name}")
+    // x = push(x, elem)：赋值立即覆盖 x，旧数组引用被消费，可走消费式追加
+    // （唯一堆数组原地扩容；共享时克隆后释放旧引用，值语义不变）。
+    val pushArgs = pushAssignArgs(t, stmt.value)
+    if (pushArgs != null) {
+        val result = lowerPush(pushArgs, consumeFirst = true)
+        builder.emit(LowStore(slot, result.value))
+        return
+    }
     val v = lowerExpr(stmt.value)
     val sema = stmt.value.type
     if (sema is SemaType.FfiStruct) {

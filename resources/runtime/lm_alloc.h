@@ -20,4 +20,6 @@ typedef unsigned long long lm_usize_t;
 void *lm_alloc(size_t size);
 void *lm_calloc(lm_usize_t nmemb, lm_usize_t size);
 void *lm_realloc(void *p, size_t size);
+/* 已分配块的实际可用字节数（从 p 起算，含调用方布局）；p 为空返回 0。 */
+size_t lm_usable_size(void *p);
 void lm_free(void *p);
