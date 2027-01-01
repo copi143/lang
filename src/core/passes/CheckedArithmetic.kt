@@ -1915,12 +1915,6 @@ internal class CheckedArithmetic(
         return listOf(srcStmt, trapBranch(condition, "Cast overflow", span)) to expr.copy(inner = src)
     }
 
-    private fun trapBranch(condition: CoreExpr, message: String, span: Span): CoreMultiBranch = CoreMultiBranch(
-        listOf(CoreBranch(condition, CoreBlock(listOf(CoreExprStmt(CoreTrapExpr(message, span), span)), span), span)),
-        elseBlock = null,
-        span = span,
-    )
-
     private fun overflowCondition(
         op: BinOp,
         left: CoreNameExpr,

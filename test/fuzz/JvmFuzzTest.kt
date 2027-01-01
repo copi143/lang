@@ -150,11 +150,9 @@ class JvmFuzzTest {
 
     /**
      * 已知差异（docs/jvm-backend.md §5.5）：两边只在这些点上允许不同。
-     * 运行期整数除零——JVM 报 trap（134 与 `rt: division by zero`），原生以 SIGFPE 结束（136，无输出）。
+     * 运行期整数除零两边一致：原生由 DivisionByZeroGuard 显式 trap（134 与 `rt: division by zero`）。
      */
     private fun explained(native: Outcome, jvm: Outcome): Boolean {
-        val trap = "rt: division by zero\n"
-        if (jvm.code == 134 && native.code == 136 && jvm.output.endsWith(trap) && jvm.output.removeSuffix(trap) == native.output) return true
         // 值 ≥ 2^31 的 u32：JVM 按无符号打印，原生走 i32 的有符号打印——逐行相同，差异行只差一个 u32 的回绕。
         return native.code == jvm.code && onlyU32PrintDiffers(native.output, jvm.output)
     }

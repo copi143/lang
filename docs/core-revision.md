@@ -377,7 +377,9 @@ pin 只保证地址稳定，不能单独证明对象存活、对齐、初始化�
 
 ### 7.2 数值与相等
 
-有符号整数溢出、除零、越界在所有构建模式下均定义为 trap；可恢复版本使用 checked 库函数返回 Result，显式 wrapping 操作提供模运算。任何后端都不能把源语言有定义的情况降为宿主语言的未定义行为。
+有符号整数溢出、除零、越界在所有构建模式下均定义为 trap；可恢复版本使用 checked 库函数返回 Result，显式 wrapping 操作提供模运算。
+
+实现状态：除零的 trap 已实现——`DivisionByZeroGuard` 对全部函数的整数除法/取模显式拦截，原生与 JVM 后端同为 `rt: division by zero`、退出码 134（覆盖测试 `test/core/DivisionByZeroTest.kt`）。有符号整数溢出的 trap 未实施：当前默认回绕，`@checked` 函数内报 `rt: … overflow`（见 [checked-arithmetic.md](checked-arithmetic.md)）。任何后端都不能把源语言有定义的情况降为宿主语言的未定义行为。
 
 隐式数值转换限于字面量的期望类型检查。无损转换通过显式 `as` 表达，丢信息的转换使用 checked/truncate 等独立 API。浮点舍入与转换边界的完整规则是开放前提。
 

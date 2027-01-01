@@ -565,8 +565,8 @@ class JvmBackendTest {
             assertEquals(134, it.code)
             assertEquals("rt: index out of bounds\n", it.merged)
         }
-        // 运行期整数除零:设计文档(core-revision.md)定义为 trap。原生当前是 SIGFPE(退出码 136、无输出),
-        // 那是原生侧的缺口;这里固定 JVM 后端的 trap 行为。
+        // 运行期整数除零:设计文档(core-revision.md)定义为 trap。原生由 DivisionByZeroGuard 显式拦截,
+        // 两后端的退出码与消息一致(原生两档优化级别的锁定见 DivisionByZeroTest)。
         JvmTestSupport.runRaw(main("val z = len(\"ab\") - 2\nprint(10 / z)")).let {
             assertEquals(134, it.code)
             assertEquals("rt: division by zero\n", it.merged)

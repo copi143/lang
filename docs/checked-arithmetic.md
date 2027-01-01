@@ -53,7 +53,7 @@ fun inc(x: i32) -> i32 {
 | 一元负号 | `x == MIN`（有符号）；`x != 0`（无符号） | 操作数 ≠ `MIN`（无符号：操作数必为 0） |
 | `to`/`bitcast`（整→整） | 源值与目标值域边界比较 | 源区间 ⊆ 目标值域；值保持 `as` 永不越界，不插检查 |
 
-移位量越界是底层 poison（与除零同级的未防护项），因此 `shl/shr` 先拦移位量再谈溢出。除零沿用既有运行时 trap，`@checked` 不重复插检查。浮点与 `NumArith.None` 不进入整数证明域。
+移位量越界是底层 poison（与除零同级的未防护项），因此 `shl/shr` 先拦移位量再谈溢出。除零由 `DivisionByZeroGuard` 对全部函数显式拦截（`rt: division by zero`，退出码 134，与 JVM 后端一致），`@checked` 不重复插检查。浮点与 `NumArith.None` 不进入整数证明域。
 
 ## 2.1 循环归纳事实
 
@@ -208,7 +208,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 - unsigned mul：右操作数非零且 `result / right != left`；
 - signed add/sub：按操作数与结果符号检测；
 - signed mul：额外处理 `MIN * -1`，再检测 `result / right != left`；
-- signed div/mod：`left == MIN && right == -1`（除零仍走运行时既有 trap）；
+- signed div/mod：`left == MIN && right == -1`（除零由 `DivisionByZeroGuard` 对全部函数拦截，先于溢出检查成立）；
 - shl/shr：先拦移位量，左移再检测 `result >> k != left`（移位量已拦，比较值良定义）；
 - 一元负号：`x == MIN` 或 `x != 0`；
 - `to`/`bitcast`：源值与目标值域边界比较，界值超出源表示的一侧恒不违反、不发射。
@@ -227,7 +227,7 @@ Recast 当前只有 wrap 规则，因此会跳过 `@checked` 函数，避免把 
 ## 7. 当前边界
 
 - `@checked` 是 opt-in，不改变默认 wrap 语义；
-- 覆盖局部整数 `add/sub/mul/div/mod/shl/shr`、一元负号和整数 `to`/`bitcast` 转换；浮点转换、除零与移位量越界的 wrap 函数行为保持原样（除零与越界移位量本就是运行时未防护项）；
+- 覆盖局部整数 `add/sub/mul/div/mod/shl/shr`、一元负号和整数 `to`/`bitcast` 转换；浮点转换与移位量越界的 wrap 函数行为保持原样（越界移位量是运行时未防护项）；除零不在 `@checked` 的范围内，它对全部函数都是 trap（`DivisionByZeroGuard`，覆盖测试 `test/core/DivisionByZeroTest.kt`）；
 - `@requires`/`@ensures` 函数契约已实现（见 §4.1）；契约条件暂限于局部区间可表达的比较；`@ensures` 仅从 `@checked` 被调方传播，中间函数若显式声明 `@ensures` 可支持多层传播，但编译器不自动推导未声明 `@ensures` 中间函数的返回值事实（跨函数值域摘要的完整系统不做）；
 - 循环归纳（§2.1）已覆盖 for-in 与通用 while 的单调更新形态（增/减两方向、严格与非严格边界 `<`/`≤`/`>`/`≥`、变量在比较任一侧——右侧等价翻向、任意位置、字面量或值域可证表达式步长——加减可证非负、乘除可证 ≥ 1、单赋值绑定递归解析、分支内更新、带非负前提的乘除更新）；方向错配、负系数、涉及块内被改写名字（含调用写回）的步长表达式、循环域内被改写（含调用写回）的条件界、循环变量本身被调用写回与同名多绑定不识别、保守；**区间不动点收敛**补充单调画像不识别的有界非单调更新（分支重置/多更新并集/向下取整收敛等，联合变量迭代，涉及调用写回整体放弃，未收敛或区间无限保守走原路径）；指针/生命周期/别名证明不做；
 - 动态数组参数化长度的版本化已接入 @requires（§4 数组下标证明的 trusted 副本条目）；跨函数值域摘要的完整系统不做；

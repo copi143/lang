@@ -16,6 +16,7 @@ import lumos.core.passes.LowerCatch
 import lumos.core.passes.Monomorphize
 import lumos.core.passes.RecastOptimize
 import lumos.core.passes.CheckedArithmetic
+import lumos.core.passes.DivisionByZeroGuard
 import lumos.core.passes.FfiPermissionCheck
 import lumos.core.passes.FieldWriteFusion
 import lumos.core.passes.EscapeAnalysis
@@ -141,6 +142,12 @@ class CorePipeline(
         CorePassStep("RecastOptimize", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
             // 构建期已证明的内建规则；运行期只做模式与实例前提检查，不重新证明。
             if (!noRecast) RecastOptimize(p).lower() else p
+        },
+        // 整数除法/取模的除零防护:除零是 trap,作用于全部函数(不限 @checked)——原生此前只靠
+        // 硬件故障,默认 -O2 下可证的除零被折成 poison,不再中止。须在 CheckedArithmetic 之前:
+        // @checked 的乘法溢出检测用「回除不还原」,那里的内部除法自带短路保护,不该再被插检查。
+        CorePassStep("DivisionByZeroGuard", CoreForm.Monomorphic, CoreForm.Monomorphic) { p ->
+            DivisionByZeroGuard(p).lower()
         },
         // 证明结果三态分流:成立消除检查,未证明保留检查,证出为假按 lint 登记
         // (默认 Error,pass 内抛出;降级后经管线诊断交还调用方)。

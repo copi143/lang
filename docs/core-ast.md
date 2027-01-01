@@ -29,6 +29,8 @@ Source
   -> LowerCatch（or / fail -> tag 检查 + CoreMultiBranch + CoreExitStmt(Fail)）
   -> Monomorphize（泛型模板 -> 实例体：深拷贝、类型替换、身份分派解析）
   -> RecastOptimize（构建期已证明的内建等价规则，见 docs/recast.md）
+  -> DivisionByZeroGuard（全部函数的整数除法/取模：除数为 0 即 trap，rt: division by zero；
+     须在 CheckedArithmetic 之前——它的乘法溢出检测用自带短路保护的回除）
   -> CheckedArithmetic（@checked 局部值域与数组下标证明及检查消除，见 docs/checked-arithmetic.md）
   -> FfiPermissionCheck（ffi 调用点的 @notAlias 实参按 AliasFlow 别名组检查，见 docs/pointer-safety.md §3.2）
   -> FieldWriteFusion（盒内值元素续写的三语句下降产物融合为单字段写）
