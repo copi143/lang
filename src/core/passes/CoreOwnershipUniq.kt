@@ -267,9 +267,12 @@ internal fun CoreOwnership.expr(e: CoreExpr): Set<String>? = when (e) {
     }
 
     is CoreIndexExpr -> {
-        expr(e.receiver)
+        // 下标读出的对象元素与接收者共享(数组的 struct/数组元素、Map 的值):提供者是接收者的
+        // 提供者集合。此前一律 emptySet——`var u = list[0]` 的 u 被当成新鲜的唯一值,写 u 时跳过
+        // 写时复制,改动直接落在与 list 共享的对象上(值语义被破坏)。标量元素没有别名,照旧空集。
+        val prov = expr(e.receiver)
         expr(e.index)
-        emptySet()
+        if (e.type.isObjType) prov else emptySet()
     }
 
     is CoreDerefExpr -> {

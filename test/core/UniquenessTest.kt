@@ -30,6 +30,40 @@ class UniquenessTest : LumosTest() {
     }
     """ expect "1\n9\n"
 
+    // 下标读出的对象元素与接收者共享。此前 CoreOwnershipUniq 把下标读的提供者一律算作空集,
+    // `var u = list[0]` 的 u 被判为新鲜唯一值,写 u 时省掉了写时复制——改动直接落在与 list
+    // 共享的对象上(直接写字段、嵌套数组写、循环里逐个修改都穿透;Map 的值同理),值语义被破坏。
+    // 对照:字段读出的 struct 此前就按「来源未知」视为共享,是安全的。
+    @Test
+    fun indexReadSharesWithReceiver() = this run """
+    struct Row { n: i32, xs: [i32] }
+    act main() -> i32 {
+        val list = #[Row#{ n: 1, xs: #[1, 2] }, Row#{ n: 1, xs: #[1, 2] }]
+        var u = list[0]
+        u.n = 5
+        u.xs[0] = 77
+        print(list[0].n)
+        print(list[0].xs[0])
+        print(u.n)
+        print(u.xs[0])
+        var i = 0
+        while i < 2 {
+            var w = list[i]
+            w.xs[0] = w.xs[0] + 10
+            i = i + 1
+        }
+        print(list[0].xs[0])
+        print(list[1].xs[0])
+        val m: Map[string, Row] = #{ "k": Row#{ n: 1, xs: #[1, 2] } }
+        var v = m["k"] or Row#{ n: 0, xs: #[0] }
+        v.xs[0] = 77
+        val r = m["k"] or Row#{ n: 0, xs: #[0] }
+        print(r.xs[0])
+        print(v.xs[0])
+        return 0
+    }
+    """ expect "1\n1\n5\n77\n1\n1\n1\n77\n"
+
     @Test
     fun lastUseBindMoves() = this run """
     act main() -> i32 {
