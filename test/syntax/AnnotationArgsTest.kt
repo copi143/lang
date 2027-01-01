@@ -73,6 +73,24 @@ class AnnotationArgsTest : LumosTest() {
         }
     }
 
+    // 实参个数的校验此前只在带体函数上做(validateAnnotations 的调用点):常量、无体 ffi 声明
+    // 与 use 上的 @when() 被静默接受——同一条注解写在 fun 上报「需要恰一个条件表达式」。
+    // 校验抽成 DiagnosticBag 的扩展,三处各补一个调用点;放置(哪些声明允许哪些注解)不在此列。
+    @Test
+    fun annotationArityCheckedOnEveryDeclKind() {
+        this run "@when()\nval x = 1\nact main -> i32 { print(x); return 0 }" compile "@when 需要恰一个条件表达式"
+        this run "@when()\n@normal ffi fun abs(x: i32) -> i32\nact main -> i32 { return 0 }" compile "@when 需要恰一个条件表达式"
+        // use 的注解在装载阶段(Load)校验。
+        val entry = "examples/no-manifest/algorithms/user.lm"
+        val onUse = assertFailsWith<CompileError> {
+            Compiler().emitLlvm("@when()\nuse list = \"list.lm\"\nact main -> i32 { return 0 }", entry)
+        }
+        assertContains(onUse.message!!, "@when 需要恰一个条件表达式")
+        // 对照:形态正确的注解在这些位置照常工作。
+        this run "@when(true)\nval x = 1\n@section(\".boot\") ffi val Magic: u32 = h'12345678\nact main -> i32 { print(x) ; print(Magic) ; return 0 }" expect "1\n305419896\n"
+        Compiler().emitLlvm("@when(true)\nuse list = \"list.lm\"\nact main -> i32 { return 0 }", entry)
+    }
+
     @Test
     fun whenConditionsAreExpressions() {
         // @when 条件是普通常量表达式:逻辑组合、%%manifest 路径、预导入

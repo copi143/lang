@@ -159,6 +159,9 @@ object Load {
             for (d in parsed.decls) {
                 when (d) {
                     is UseDecl -> {
+                        // use 前后的注解此前无人校验(UseDecl.annotations 注释写「Check 按名点名裁决」,未实现):
+                        // 至少先拦住实参个数不对的形态。
+                        diagnostics.reportAnnotationArityErrors(d.annotations)
                         rawUses += d
                         if (d.path.startsWith("::")) {
                             // use vec = ::std.x.y / use ::std.* / pub use ::std.x:

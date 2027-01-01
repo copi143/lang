@@ -2,6 +2,7 @@ package lumos.sema
 
 import lumos.ast.*
 import lumos.standard.ast.*
+import lumos.standard.parse.reportAnnotationArityErrors
 import lumos.builtin.BuiltinFuncs
 import lumos.shared.diag.Category
 import lumos.shared.diag.Span
@@ -650,6 +651,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                     }
                 }
                 is FunDecl -> if (decl.isFfi && decl.body.stmts.isEmpty()) {
+                    diagnostics.reportAnnotationArityErrors(decl.annotations)
                     // ffi 外部声明:无函数体需检查;聚合参数/返回在此校验隐式视图
                     // (registerDecls 时 struct 字段尚未解析)。类型取已解析的
                     // semaParams——重新解析会丢掉 &[T, n] 的签名链接语境。
@@ -677,6 +679,7 @@ internal fun Check.checkDeclBody(decl: Decl) {
                     if (decl.genericParams.isEmpty()) checkFun(decl) else checkGenericFun(decl)
                 }
                 is ConstDecl -> {
+                    diagnostics.reportAnnotationArityErrors(decl.modifiers)
                     // 静态成员的登记可能已失败(owner 未知等,已点名):初值不再检查。
                     val sym = if (decl is StaticValDecl) constSymbolOf(decl) ?: return else null
                     // lenient 装载下初值可能缺失/残缺:降级为诊断而非硬抛,
@@ -1114,6 +1117,8 @@ internal fun Check.validateTypeAnnotations(annotations: List<Modifier>, kind: St
 
 /** 校验声明 / lambda 的前缀修饰：未知报错，`inline` 记录策略但暂未实现，给出警告。 */
 internal fun Check.validateAnnotations(annotations: List<Modifier>) {
+    // 实参个数的形态校验与声明种类无关,统一在 validateAnnotationArity。
+    diagnostics.reportAnnotationArityErrors(annotations)
     // 块形式对注解逐一裁决:能力域、@mem、@when 与 @env 支持块(语义即批量并入);
     // 其余注解来自块头(origin 非 null)时点名拒绝——块语法对所有注解开放,
     // 块适配性由各注解的校验负责。
@@ -1138,29 +1143,14 @@ internal fun Check.validateAnnotations(annotations: List<Modifier>) {
             "checked" -> {}
             // @requires(cond):@checked 的前置条件契约；恰一个布尔表达式,
             // 类型与放置校验在 checkFun(需要参数作用域)。
-            "requires" -> if (a.values.size != 1) {
-                diagnostics.error(
-                    Category.Syntax, a.span,
-                    "@requires 需要恰一个布尔表达式(@requires(x >= 0 && x < 100))",
-                )
-            }
+            "requires" -> {}
             // @ensures(cond):@checked 的后置条件契约;result 名字指返回值,
             // 类型与放置校验在 checkFun(需要 result:返回类型 作用域)。
-            "ensures" -> if (a.values.size != 1) {
-                diagnostics.error(
-                    Category.Syntax, a.span,
-                    "@ensures 需要恰一个布尔表达式(@ensures(result >= 0))",
-                )
-            }
+            "ensures" -> {}
             // @noautofail:fun 上禁用自动失败传播(放置校验在 checkFun/checkGenericFun)。
             "noautofail" -> {}
             // @when(条件):条件编译(§2);剪枝在 check() 入口,这里只查参数形态。
-            "when" -> if (a.values.size != 1) {
-                diagnostics.error(
-                    Category.Syntax, a.span,
-                    "@when 需要恰一个条件表达式(判据:%%manifest.arch/env 与字符串字面量的比较)",
-                )
-            }
+            "when" -> {}
             // @symbol("c_name"):ffi 外部符号名覆盖;合法性校验在 validateSymbolAnnotation。
             "symbol" -> {}
             // ffi 声明的 JVM 绑定:形态与描述符对应关系在 jvmBindingOf(无体 ffi 声明)核对,

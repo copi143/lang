@@ -1,6 +1,7 @@
 package lumos.standard.parse
 
 import lumos.parse.LumosLexer
+import lumos.ast.Modifier
 import lumos.parse.LumosParser
 import lumos.ast.ConstDecl
 import lumos.standard.ast.Program
@@ -727,5 +728,24 @@ object Parse {
             org.antlr.v4.runtime.misc.Pair(source, source.inputStream), type, text, Token.DEFAULT_CHANNEL,
             at.startIndex, at.startIndex - 1, at.line, at.charPositionInLine,
         )
+    }
+}
+
+/**
+ * 注解实参个数的形态校验,与声明种类无关:带体/无体函数之外的位置也适用。
+ * 常量、无体 ffi 声明与 use 此前完全不校验——`@when()` 写在 fun 上报「需要恰一个条件
+ * 表达式」,写在 val 前却被静默接受。放置(哪些声明允许哪些注解)不在此列。
+ *  做成 DiagnosticBag 的扩展,放在 parse 层:use 在装载阶段(Load)展开,那里没有 Check
+ *  实例;依赖方向是 sema -> parse。
+ */
+internal fun DiagnosticBag.reportAnnotationArityErrors(annotations: List<Modifier>) {
+    for (a in annotations) {
+        val expected = when (a.name) {
+            "requires" -> "@requires 需要恰一个布尔表达式(@requires(x >= 0 && x < 100))"
+            "ensures" -> "@ensures 需要恰一个布尔表达式(@ensures(result >= 0))"
+            "when" -> "@when 需要恰一个条件表达式(判据:%%manifest.arch/env 与字符串字面量的比较)"
+            else -> null
+        }
+        if (expected != null && a.values.size != 1) error(Category.Syntax, a.span, expected)
     }
 }
