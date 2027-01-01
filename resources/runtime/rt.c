@@ -1406,13 +1406,30 @@ int32_t rt_map_eq(Obj *a, Obj *b) {
     if (!a || !b) return 0;
     if (map_count(a) != map_count(b)) return 0;
     if (map_value_bytes(a) != map_value_bytes(b)) return 0;
+    if (map_value_is_obj(a) != map_value_is_obj(b)) return 0;
     int32_t vb = map_value_bytes(a);
+    int32_t value_is_obj = map_value_is_obj(a);
     int32_t cap = map_cap(a);
     for (int32_t i = 0; i < cap; i++) {
         Obj *k = map_entry_key(a, i);
         if (!k) continue;
-        if (!rt_map_has(b, k)) return 0;
-        if (memcmp(map_entry_value(a, i), map_entry_value(b, i), (size_t)vb) != 0) return 0;
+        /* 按 a 的键到 b 里取值:槽序取决于插入历史与冲突链,不能拿 a 的槽序直接读 b
+           (文档承诺「键值集等价,与顺序无关」)。 */
+        if (value_is_obj) {
+            /* 对象值比内容(数组、字符串、struct…):此前 memcmp 比的是指针,两个内容
+               相同的 Map 因值对象不同而判为不等。 */
+            Obj *va = NULL, *vb_obj = NULL;
+            if (!rt_map_get(b, k, &vb_obj, (int32_t)sizeof(Obj *), 1)) return 0;
+            memcpy(&va, map_entry_value(a, i), sizeof(Obj *));
+            int32_t eq = rt_deep_eq(va, vb_obj);
+            rt_release(vb_obj);
+            if (!eq) return 0;
+        } else {
+            unsigned char buf[16];
+            if (vb > (int32_t)sizeof(buf)) die("map value too large");
+            if (!rt_map_get(b, k, buf, vb, 0)) return 0;
+            if (memcmp(map_entry_value(a, i), buf, (size_t)vb) != 0) return 0;
+        }
     }
     return 1;
 }

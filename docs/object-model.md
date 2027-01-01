@@ -149,6 +149,9 @@ MIXED 载荷槽的五种形态（构造与读取对称）：
 身份类型（identity struct、`mut[T]`）出现在任何深处都不可用 `==`：Check 按类型递归判定
 （struct 看每个字段、variant 看每个载荷、Map 看键与值、数组看元素），深度嵌入的身份对象不会被按内容比较
 （`test/sema/IdentityTest.kt` 的 `equalityRejectedOnIdentityNestedAtAnyDepth`）。
+Map 的值逐个按内容比较（原生 `rt_map_eq`：按键到对方取值后 `rt_deep_eq`；JVM `Rt.valueEq` 的 Map 分支），
+与插入顺序无关——此前两侧都比引用，值为数组、struct 的两个内容相同的 Map 判为不等
+（`test/sema/MapTest.kt` 的 `mapEqualityComparesObjectValuesByContent`）。
 
 含指针的形态**不可**用 memcmp（对象数组/嵌套对象字段会退化成指针比较）；
 MIXED 载荷的宽标量槽必须比全 8 字节（i64 载荷只有高位不同时低 4 字节看不出），

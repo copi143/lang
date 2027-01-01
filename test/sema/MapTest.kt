@@ -15,6 +15,42 @@ import kotlin.test.assertTrue
  * - len/has/keys 内建;== 内容相等(与顺序无关);for-in keys
  */
 class MapTest : LumosTest() {
+    // Map 的 == 是「键值集等价(与顺序无关)」:对象值(数组、字符串、struct)按内容比。此前 rt_map_eq
+    // 对值用 memcmp——对象值比的是指针,两个内容相同的 Map 因值对象不同而判为不等;而且直接拿
+    // 一侧的槽序读另一侧,冲突链的槽位不同时会比到别的键的值。
+    @Test
+    fun mapEqualityComparesObjectValuesByContent() {
+        this run """
+        struct P {a: i32}
+        act main() -> i32 {
+            val x: Map[string, [i32]] = #{ "k": #[1, 2] }
+            val y: Map[string, [i32]] = #{ "k": #[1, 2] }
+            val z: Map[string, [i32]] = #{ "k": #[1, 3] }
+            print(if x == y { 1 } else { 0 })
+            print(if x == z { 1 } else { 0 })
+            val s: Map[string, string] = #{ "k": "abc" }
+            val t: Map[string, string] = #{ "k": "abd" }
+            print(if s == s { 1 } else { 0 })
+            print(if s == t { 1 } else { 0 })
+            val p: Map[string, P] = #{ "k": P#{ a: 1 } }
+            val q: Map[string, P] = #{ "k": P#{ a: 1 } }
+            print(if p == q { 1 } else { 0 })
+            // 顺序无关:标量值与对象值各一组,插入顺序相反。
+            val a1: Map[i32, [i32]] = #{ 1: #[1], 2: #[2], 3: #[3] }
+            val a2: Map[i32, [i32]] = #{ 3: #[3], 1: #[1], 2: #[2] }
+            val a3: Map[i32, [i32]] = #{ 3: #[9], 1: #[1], 2: #[2] }
+            print(if a1 == a2 { 1 } else { 0 })
+            print(if a1 == a3 { 1 } else { 0 })
+            val b1: Map[string, i32] = #{ "a": 1, "b": 2, "c": 3 }
+            val b2: Map[string, i32] = #{ "c": 3, "a": 1, "b": 2 }
+            val b3: Map[string, i32] = #{ "a": 1, "b": 2 }
+            print(if b1 == b2 { 1 } else { 0 })
+            print(if b1 == b3 { 1 } else { 0 })
+            return 0
+        }
+        """ expect "1\n0\n1\n0\n1\n1\n0\n1\n0\n"
+    }
+
     @Test
     fun literalReadWriteAndMissing() = this run """
         act main() -> i32 {
@@ -298,6 +334,6 @@ class MapTest : LumosTest() {
         // 用例数核对(见 LumosTest.assertTestCaseCount):本类新增测试必须同步
         // +1——被误嵌进上一个方法体的局部函数不会被 JUnit 发现(曾让两个
         // map_grow 回归"绿"而从未执行,BUILD SUCCESSFUL 是假象)。
-        assertTestCaseCount(18)
+        assertTestCaseCount(19)
     }
 }

@@ -469,6 +469,11 @@ object Rt {
             is FloatArray -> b is FloatArray && a.contentEquals(b)
             is DoubleArray -> b is DoubleArray && a.contentEquals(b)
             is Array<*> -> b is Array<*> && a.size == b.size && a.indices.all { valueEq(a[it], b[it]) }
+            // Map 按键值集等价(与顺序无关),值逐个按值相等。此前落进下面的 else(Java 的
+            // equals):数组值与 struct 值比的是引用,两个内容相同的 Map 被判为不等。
+            is Map<*, *> ->
+                b is Map<*, *> && a.size == b.size &&
+                    a.all { (k, v) -> b.containsKey(k) && valueEq(v, b[k]) }
             else -> a == b
         }
     }
