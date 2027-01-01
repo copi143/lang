@@ -137,13 +137,23 @@ private fun CoreToLow.FunctionLowering.lowerHas(args: List<CoreExpr>): LV {
     return LV(b, false)
 }
 
-/** same(a, b):身份同一性 = 指针相等;纯读,实参借用不消费。 */
+/** same(a, b):身份同一性 = 指针相等;纯读,实参借用不消费。
+ *  两侧先洗成 opaque 指针再比较:栈化绑定给出的是栈槽句柄(pointee 带 $stk 名),堆对象是
+ *  Ptr(T)——类型名不同,直接送进比较会被 LowCheck 判为两侧类型不一致(此前是内部错误)。 */
 private fun CoreToLow.FunctionLowering.lowerSame(args: List<CoreExpr>): LV {
     val a = lowerExpr(args[0])
     val b = lowerExpr(args[1])
     val result = builder.temp(LowI1)
-    builder.emit(LowCmp(result, LowCmpPred.Eq, a.value, b.value))
+    builder.emit(LowCmp(result, LowCmpPred.Eq, asOpaquePtr(a.value), asOpaquePtr(b.value)))
     return LV(result, false)
+}
+
+/** 指针值 BitCast 到 opaque(与 LowerInlineAccess 的句柄寻址同一惯例);非指针值原样返回。 */
+private fun CoreToLow.FunctionLowering.asOpaquePtr(v: LowValue): LowValue {
+    if (v.selfType !is LowType.Ptr) return v
+    val opaque = builder.temp(LowType.Ptr(null))
+    builder.emit(LowCast(opaque, v, LowType.Ptr(null), LowCastKind.BitCast))
+    return opaque
 }
 
 /** print:按打印宽度族换算后走 rt;实参归自己所有,印完释放。 */

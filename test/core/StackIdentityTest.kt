@@ -191,6 +191,33 @@ class StackIdentityTest : LumosTest() {
         this run mixed expect "6\n3\nx\n"
     }
 
+    // same() 的两侧可以来自不同表示:栈化绑定给出栈槽句柄(pointee 带 $stk 名),堆对象是 Ptr(T)。
+    // 此前两侧直接送进比较,LowCheck 判为类型不一致——编译器内部错误(e5690b0 让 identity struct
+    // 开始栈化后出现;两侧同在栈上或同在堆上不受影响)。
+    @Test
+    fun sameAcrossStackAndHeapIdentity() {
+        val src = """
+            identity struct Leaf { v: i32 }
+            fun mk() -> Leaf { return Leaf#{ v: 5 } }
+            fun isLocal(c: Leaf) -> i32 {
+                val d = Leaf#{ v: 1 }
+                if same(c, d) { return 1 }
+                return 0
+            }
+            act main -> i32 {
+                val a = Leaf#{ v: 5 }
+                val h = mk()
+                print(if same(a, h) { 1 } else { 0 })
+                print(if same(a, a) { 1 } else { 0 })
+                print(if same(h, h) { 1 } else { 0 })
+                print(isLocal(a))
+                print(isLocal(Leaf#{ v: 1 }))
+                return 0
+            }
+        """.trimIndent()
+        this run src expect "0\n1\n1\n0\n0\n"
+    }
+
     @Test
     fun mixedIdentityPassedToFunctionUsesHeaderlessLayout() {
         val src = """
